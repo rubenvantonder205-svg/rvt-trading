@@ -31,6 +31,8 @@ import {
   verifyPassword,
 } from './db.mjs';
 import { answerQuestion, chatConfigured, DISABLED_NOTICE } from './chat.mjs';
+import { startDerivBot } from './deriv/bot.mjs';
+import { startKeepAlive } from './keep-alive.mjs';
 import { buildReport, formatDuration, formatJhb, jhbDate } from './stats.mjs';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -453,6 +455,9 @@ async function botView(bot, withKey = false) {
     tradingEnabled: bot.tradingEnabled,
     online: Boolean(hb && now - hb.received_at <= OFFLINE_MS),
     lastSeenSeconds,
+    statusError: hb?.body?.error || null,
+    idle: Boolean(hb?.body?.idle),
+    source: hb?.body?.source || null,
     ...(withKey ? { botKey: bot.botKey } : {}),
   };
 }
@@ -491,6 +496,10 @@ async function dashboardPayload(bot) {
       server: null,
       currency: 'USD',
       ea: null,
+      source: bot.id === 'crash600-deriv' ? 'deriv' : null,
+      error: null,
+      notice: null,
+      idle: false,
       bot: await botView(bot),
     };
   }
@@ -544,6 +553,10 @@ async function dashboardPayload(bot) {
     server: body.server || null,
     currency: body.currency || 'USD',
     ea: body.ea || null,
+    source: body.source || null,
+    error: body.error || null,
+    notice: body.notice || null,
+    idle: Boolean(body.idle),
     bot: await botView(bot),
   };
 }
@@ -1054,5 +1067,13 @@ const isMain = process.argv[1] && import.meta.url === new URL(`file://${path.res
 if (isMain) {
   startServer().then(({ port, host }) => {
     console.log(`RVT Trading desk listening on ${host}:${port}`);
+    const deriv = startDerivBot();
+    const keepAlive = startKeepAlive();
+    const shutdown = () => {
+      deriv.stop();
+      keepAlive.stop();
+    };
+    process.on('SIGTERM', shutdown);
+    process.on('SIGINT', shutdown);
   });
 }

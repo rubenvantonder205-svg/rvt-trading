@@ -81,15 +81,40 @@ function ago(sec) {
   return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
 }
 
+function isDeriv(dash) {
+  return dash?.source === 'deriv' || dash?.bot?.id === 'crash600-deriv';
+}
+
 function statusOf(dash) {
+  const deriv = isDeriv(dash);
+  if (dash?.error) {
+    return {
+      kind: 'off',
+      chip: 'Bot error',
+      title: 'Bot error',
+      sub: dash.error,
+    };
+  }
+  if (dash?.idle) {
+    return {
+      kind: 'offline',
+      chip: 'Not configured',
+      title: 'Deriv bot is not configured',
+      sub: dash.notice || 'Set DERIV_API_TOKEN, DERIV_APP_ID, and DERIV_BOT_ENABLED=true. Nothing is traded until then.',
+    };
+  }
   if (!dash || !dash.online) {
     return {
       kind: 'offline',
       chip: 'Bot offline',
-      title: 'Bot offline - MT5 not connected',
-      sub: !dash || dash.lastSeenSeconds == null
-        ? 'Waiting for the first update from MetaTrader.'
-        : `Last update ${ago(dash.lastSeenSeconds)}. The laptop may be asleep, MetaTrader may be closed, or the website URL may not be allowed yet.`,
+      title: deriv ? 'Bot offline' : 'Bot offline - MT5 not connected',
+      sub: deriv
+        ? (!dash || dash.lastSeenSeconds == null
+          ? 'Waiting for the Deriv bot. It stays quiet until the token is set and DERIV_BOT_ENABLED is true.'
+          : `Last update ${ago(dash.lastSeenSeconds)}. The site may have been asleep, or the Deriv connection dropped.`)
+        : (!dash || dash.lastSeenSeconds == null
+          ? 'Waiting for the first update from MetaTrader.'
+          : `Last update ${ago(dash.lastSeenSeconds)}. The laptop may be asleep, MetaTrader may be closed, or the website URL may not be allowed yet.`),
     };
   }
   if (dash.tradingEnabled) {
@@ -97,7 +122,9 @@ function statusOf(dash) {
       kind: 'on',
       chip: 'Bot ON',
       title: 'Bot ON - trading',
-      sub: 'New trades are allowed. MetaTrader is connected.',
+      sub: deriv
+        ? 'New trades are allowed. The Deriv bot is connected.'
+        : 'New trades are allowed. MetaTrader is connected.',
     };
   }
   return {
@@ -193,6 +220,7 @@ function renderDashboard() {
   if (dash.magic) bits.push(`magic ${dash.magic}`);
   bits.push(dash.online ? `updated ${ago(dash.lastSeenSeconds)}` : (dash.lastSeenSeconds == null ? 'not connected yet' : `last update ${ago(dash.lastSeenSeconds)}`));
   hero.append(el('div', 'meta', bits.join(' · ')));
+  if (dash.notice && dash.notice !== status.sub) hero.append(el('p', 'note', dash.notice));
   root.append(hero);
 
   const wrap = el('div', 'switch-wrap');
@@ -206,7 +234,11 @@ function renderDashboard() {
   wrap.append(button);
   let help = 'The bot can open new trades.';
   if (!dash.tradingEnabled) help = 'The bot will not open new trades. It still manages trades that are already open.';
-  if (!dash.online) help = `Saved choice: ${dash.tradingEnabled ? 'ON' : 'OFF'}. MetaTrader picks this up the next time it connects. The mark above stays offline until then.`;
+  if (dash.error) help = 'New trades stay off until this error is cleared. A trade that is already open is still managed when the connection is up.';
+  if (!dash.online) {
+    const who = isDeriv(dash) ? 'The Deriv bot' : 'MetaTrader';
+    help = `Saved choice: ${dash.tradingEnabled ? 'ON' : 'OFF'}. ${who} picks this up the next time it connects. The mark above stays offline until then.`;
+  }
   wrap.append(el('p', 'switch-help', help));
   root.append(wrap);
 
@@ -511,9 +543,12 @@ function renderSettings(data) {
   clear(root);
   root.append(el('h1', '', 'Settings'));
 
+  const derivBot = data.botId === 'crash600-deriv';
   const connect = el('section', 'panel settings');
   connect.append(el('h2', '', `Connect ${data.botName || 'this bot'}`));
-  connect.append(el('p', 'note', 'These belong to the bot you are viewing. Open Bots to pick another one, or to add a new bot. Each bot has its own id and key.'));
+  connect.append(el('p', 'note', derivBot
+    ? 'This bot runs on the website itself and trades a Deriv demo account. It does not use a MetaTrader file. The on/off switch still controls new trades. Open trades keep being managed when the switch is off.'
+    : 'These belong to the bot you are viewing. Open Bots to pick another one, or to add a new bot. Each bot has its own id and key.'));
   connect.append(el('span', 'k', 'Bot id'));
   const botIdBox = el('div', 'urlbox', data.botId || '');
   connect.append(botIdBox);
@@ -554,27 +589,42 @@ function renderSettings(data) {
   });
   keyRow.append(copyKey, regen);
   connect.append(keyRow);
-  connect.append(el('p', 'note', 'Anyone with this key can post trades into your history. Paste it only into your own MetaTrader bot.'));
+  connect.append(el('p', 'note', derivBot
+    ? 'This server bot writes its own heartbeat and history. The key is not used by it. Keep it private anyway.'
+    : 'Anyone with this key can post trades into your history. Paste it only into your own MetaTrader bot.'));
 
-  const download = el('a', 'primary');
-  download.href = '/download/crash-600-web.mq5';
-  download.textContent = 'Download the bot file';
-  download.style.display = 'inline-grid';
-  download.style.placeItems = 'center';
-  download.style.textAlign = 'center';
-  connect.append(download);
+  if (!derivBot) {
+    const download = el('a', 'primary');
+    download.href = '/download/crash-600-web.mq5';
+    download.textContent = 'Download the bot file';
+    download.style.display = 'inline-grid';
+    download.style.placeItems = 'center';
+    download.style.textAlign = 'center';
+    connect.append(download);
 
-  const steps = document.createElement('ol');
-  steps.className = 'steps';
-  const lines = [
-    'Download the bot file, then in MetaTrader open the Tools menu and choose MetaQuotes Language Editor.',
-    'In MetaEditor use the File menu, then Open, and open Crash 600 V2.00 Web.mq5. Click the Compile button in the toolbar.',
-    'On the Crash 600 Index chart (M5), remove the old bot. In the Navigator window, under Expert Advisors, drag Crash 600 V2.00 Web onto the chart.',
-    'In the Inputs tab, paste the Website URL, the Bot id, and the Bot secret key. Leave the other inputs as they are. Click OK.',
-    'Open the Tools menu, then Options, then Expert Advisors. Tick Allow algorithmic trading. Tick Allow WebRequest for listed URL. Add the website URL. Click OK.',
-  ];
-  for (const line of lines) steps.append(el('li', '', line));
-  connect.append(steps);
+    const steps = document.createElement('ol');
+    steps.className = 'steps';
+    const lines = [
+      'Download the bot file, then in MetaTrader open the Tools menu and choose MetaQuotes Language Editor.',
+      'In MetaEditor use the File menu, then Open, and open Crash 600 V2.00 Web.mq5. Click the Compile button in the toolbar.',
+      'On the Crash 600 Index chart (M5), remove the old bot. In the Navigator window, under Expert Advisors, drag Crash 600 V2.00 Web onto the chart.',
+      'In the Inputs tab, paste the Website URL, the Bot id, and the Bot secret key. Leave the other inputs as they are. Click OK.',
+      'Open the Tools menu, then Options, then Expert Advisors. Tick Allow algorithmic trading. Tick Allow WebRequest for listed URL. Add the website URL. Click OK.',
+    ];
+    for (const line of lines) steps.append(el('li', '', line));
+    connect.append(steps);
+  } else {
+    const steps = document.createElement('ol');
+    steps.className = 'steps';
+    const lines = [
+      'On the host, set DERIV_API_TOKEN to a Deriv demo personal access token, and DERIV_APP_ID to your own app id. There is no public app id.',
+      'Set DERIV_BOT_ENABLED to true and restart. Leave DERIV_ALLOW_LIVE unset. A real account is refused.',
+      'Point a free outside pinger at /api/health every 5 to 10 minutes so the free Render site does not sleep.',
+      'Use the on/off switch on this bot. Off stops new entries. An open trade is still closed by the same rules.',
+    ];
+    for (const line of lines) steps.append(el('li', '', line));
+    connect.append(steps);
+  }
   root.append(connect);
 
   const chat = el('section', 'panel');
@@ -587,7 +637,7 @@ function renderSettings(data) {
   const caps = el('section', 'panel');
   caps.append(el('h2', '', 'Daily caps'));
   caps.append(el('p', 'note', data.capsFromBot
-    ? `The bot last reported a profit cap of ${money(data.profitCap, state.currency, true)} and a loss cap of ${money(data.lossCap)}. Change those inside MetaTrader, not here. The website switch does not raise them.`
+    ? `The bot last reported a profit cap of ${money(data.profitCap, state.currency, true)} and a loss cap of ${money(data.lossCap)}. The website switch does not raise them.`
     : 'The usual caps are +$80 profit and $15 loss. They are set inside the bot. This website cannot change them.'));
   root.append(caps);
 
@@ -668,7 +718,10 @@ async function loadSettings() {
 }
 
 function botStatus(bot) {
-  if (!bot.online) return { kind: 'offline', title: 'Bot offline - MT5 not connected' };
+  const deriv = bot.source === 'deriv' || bot.id === 'crash600-deriv';
+  if (bot.statusError) return { kind: 'off', title: 'Bot error' };
+  if (bot.idle) return { kind: 'offline', title: 'Deriv bot is not configured' };
+  if (!bot.online) return { kind: 'offline', title: deriv ? 'Bot offline' : 'Bot offline - MT5 not connected' };
   if (bot.tradingEnabled) return { kind: 'on', title: 'Bot ON - trading' };
   return { kind: 'off', title: 'Bot OFF' };
 }
@@ -682,7 +735,7 @@ function renderBots(bots) {
   const root = views.bots;
   clear(root);
   root.append(el('h1', '', 'Bots'));
-  root.append(el('p', 'note', 'Choose which bot to view. Each bot has its own on/off switch, live numbers, and trade history. The green tick only shows when that bot is on and MetaTrader is connected.'));
+  root.append(el('p', 'note', 'Choose which bot to view. Each bot has its own on/off switch, live numbers, and trade history. The green tick only shows when that bot is on and connected.'));
   const list = el('div', 'bot-list');
   for (const bot of bots) {
     const status = botStatus(bot);

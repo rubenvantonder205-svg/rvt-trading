@@ -18,8 +18,9 @@ The site does not have a forgotten-password email. If you forget the password, t
 
 Open **Bots** in the menu. Two bots are already there:
 
-- **Crash 600 V2.00** — Deriv, Crash 600 Index, magic number 26120301. Its bot id is `crash600`.
+- **Crash 600 V2.00** — the MetaTrader bot, Deriv Crash 600 Index, magic number 26120301. Its bot id is `crash600`.
 - **SMASH V3.00** — Space Markets, SMASH 500/800/1000, magic number 26121101. Its bot id is `smash`.
+- **Crash 600 V2 (Deriv)** — the same Crash 600 rules, running on this website through Deriv, with no MetaTrader. Its bot id is `crash600-deriv` and its magic number is 26120302. It stays quiet until the host is given a demo token.
 
 Tap a bot to view it. The dashboard, the on/off switch, the open trades, the history, and the chat then belong to that bot. You can also ask the chat about all of your bots.
 
@@ -51,6 +52,54 @@ Use the new file, not the old one. If both are on the chart, they can both trade
 10. Add the website address (the same one you pasted, with `https://` and nothing after the domain). Click **OK**.
 
 The bot checks the website about every 12 seconds. On the dashboard, **Bot ON - trading** with a green tick means it is connected and allowed to open trades.
+
+## Crash 600 on Deriv, without MetaTrader
+
+**Crash 600 V2 (Deriv)** is a second bot. It uses the same rules as `ea/Crash 600 V2.00 Web.mq5` (v2.00) and sends the orders to Deriv itself, so it can run when the laptop and MetaTrader are off. It only sells Crash. It never buys Crash. Boom is not traded. If a Boom symbol were added later, the same guard would refuse a Boom sell.
+
+It does nothing until the host has all three of these:
+
+- `DERIV_API_TOKEN` — a personal access token from a **demo** account
+- `DERIV_APP_ID` — the app id of your own Deriv app. A personal access token is rejected without it. There is no public app id, so this bot does not invent one.
+- `DERIV_BOT_ENABLED=true`
+
+Leave `DERIV_ALLOW_LIVE` unset or `false`. On startup the bot reads the accounts for that token. A demo account (`account_type: demo`, which is the virtual account) is the only one it will trade. A real account is refused and the dashboard shows **Bot error**. The old `authorize` / `is_virtual` check is the same rule: `is_virtual` of 1 is a demo, anything else is not, and a real account type wins if the two disagree. The trading socket must be the demo socket. The token is not written to the log or the page.
+
+The on/off switch on this bot stops **new** entries. A trade that is already open is still managed and can still close. The green tick means the bot is on and the Deriv connection is up. A red cross means the switch is off, or Deriv refused the account. Amber means it is not connected yet.
+
+The bot remembers the open contract and the day's counters in the database. A restart continues that contract instead of opening a second one. The day's counters reset at midnight in South Africa (Africa/Johannesburg, UTC+2, no daylight saving).
+
+### How a MetaTrader sell becomes a Deriv contract
+
+MetaTrader sells the Crash 600 Index with the minimum lot and a stop at a price. Deriv's options API does not take that order. The closest contract is a **Down multiplier** (`MULTDOWN`) on the Crash 600 symbol returned by `active_symbols` (the usual code is `CRASH600`, and the bot checks the live list rather than assuming it).
+
+| MetaTrader | Deriv |
+| --- | --- |
+| Sell, minimum lot | `MULTDOWN` at the **minimum stake** and the **lowest multiplier** `contracts_for` allows |
+| Stop at a price, capped at 1.5 × spike-aware ATR and placed beyond the 10-bar high | `limit_order.stop_loss` in **account currency**. Loss ≈ stake × multiplier × (stop price − entry spot) / entry spot. If that amount is below Deriv's minimum, the trade is skipped so the stop is not widened past the ATR cap. If it is above Deriv's maximum, it is tightened to that maximum. |
+| Close the position (spike, stochastic, 45 minutes, daily cap) | `sell` with `price: 0` (market). For multipliers Deriv ignores that price. |
+| Broker stop if the price is touched while the terminal is open | The currency stop stays on Deriv's side, so it can still close the trade if this website is asleep. The other exits run only while the bot is connected. |
+
+The stake is taken from the balance when the contract is bought. Open profit on the dashboard is the contract profit Deriv reports. Equity is the balance plus the current value of the open contract. There is no separate commission line: Deriv's multiplier commission is already inside that profit. There is no partial close and no trailing stop. Trailing is off in the EA as well.
+
+These are the differences that matter:
+
+- The stop is an amount of money, not a price on the index. A fast tick can make the fill a little different from the price used to size it. The bot prices the contract, then sends one corrected price if Deriv's spot moved, and does not send a third.
+- A dropped connection does not retry a buy or a sell blindly. It looks at the open contracts first, so a lost reply cannot open a second trade.
+- Spike memory needs 100 tick moves before it will count a spike. A restart keeps the open contract and the saved spike count. If that buffer was not saved yet, it fills again before the next spike exit. The stochastic exit, the 45-minute limit, and the daily caps still run.
+- Daily profit is closed results plus the open contract's profit. The loss cap is losing closes plus the loss on a losing open trade. Winners do not reduce it. The caps are +$80 and $15, and the day allows 10 entries, same as the EA.
+- The bot will not trade a symbol whose name is not Crash, and it will not send `MULTUP` on Crash.
+
+### Keeping the free site awake
+
+Render's free web service sleeps after 15 minutes with no **inbound** traffic. Sleeping stops this bot, because the process is gone. The Deriv price stream is an outbound connection, so those messages do not count as visitors.
+
+Two different things keep it awake:
+
+1. **An outside pinger.** Use a free monitor (UptimeRobot, cron-job.org, or similar) to request `https://your-site.onrender.com/api/health` every 5 to 10 minutes. This is the one that can **wake** a site that has already slept. A sleeping process cannot wake itself.
+2. **A self-ping, only while the process is already running.** If Render has set `RENDER_EXTERNAL_URL`, the site requests its own `/api/health` every 8 minutes. That request leaves the service and comes back through Render's proxy, so it counts as a visitor and stops a running copy from going idle. It does not run in local development, and it cannot start a copy that has already shut down. The outside pinger is still required.
+
+The health check is only `{ "ok": true }`. It does not touch the token or the database.
 
 ## Change the name or the logo
 
@@ -89,7 +138,7 @@ npm start
 
 Then open `http://127.0.0.1:8787`. With no Turso settings, the database file is created at `data/app.db`.
 
-Check the bot link without MetaTrader:
+Check the bot link without MetaTrader, including a mocked Deriv open, manage, and close. This does not place a real trade:
 
 ```bash
 npm test
@@ -125,6 +174,7 @@ Render deploys from GitHub. Put this project in a GitHub repository you can open
    - `TURSO_DATABASE_URL` = the Turso database URL
    - `TURSO_AUTH_TOKEN` = the Turso token
    - `AI_API_KEY` = your xAI key, or leave it blank until you have one
+   - `DERIV_API_TOKEN` and `DERIV_APP_ID` = leave blank until the Deriv bot should run. `DERIV_BOT_ENABLED` stays `false` and `DERIV_ALLOW_LIVE` stays `false`
 5. Leave `AI_BASE_URL` as `https://api.x.ai/v1` and `AI_MODEL` as `grok-4` unless you were given different names.
 6. `SESSION_SECRET` is filled in by Render. Do not invent one and do not share it.
 7. Confirm the deploy. The region in the blueprint is Frankfurt, which is the closest free region to South Africa.
@@ -141,3 +191,7 @@ The names of the settings, for whoever is filling in the host, are:
 - `AI_MODEL`
 - `SESSION_SECRET`
 - `PORT` (Render sets this itself. Do not change it.)
+- `DERIV_API_TOKEN` (demo personal access token; leave blank until you want the server bot)
+- `DERIV_APP_ID` (your Deriv app id; required with the token; no public default)
+- `DERIV_BOT_ENABLED` (`false` until the token is set, then `true`)
+- `DERIV_ALLOW_LIVE` (leave `false`)

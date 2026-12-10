@@ -22,3 +22,11 @@ services:
         value: grok-4
       - key: SESSION_SECRET
         generateValue: true
+      - key: DERIV_API_TOKEN
+        sync: false
+      - key: DERIV_APP_ID
+        sync: false
+      - key: DERIV_BOT_ENABLED
+        value: "false"
+      - key: DERIV_ALLOW_LIVE
+        value: "false"
