@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createClient } from '@libsql/client';
+import { DERIV_BOT } from './deriv/constants.mjs';
 
 let client;
 
@@ -68,11 +69,17 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   role TEXT NOT NULL,
   content TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bot_state (
+  bot_id TEXT PRIMARY KEY,
+  body TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `;
 
 const SEEDED_BOTS = [
   { id: 'crash600', name: 'Crash 600 V2.00', broker: 'Deriv', symbol: 'Crash 600 Index', magic: 26120301 },
   { id: 'smash', name: 'SMASH V3.00', broker: 'Space Markets', symbol: 'SMASH 500/800/1000', magic: 26121101 },
+  { id: DERIV_BOT.id, name: DERIV_BOT.name, broker: DERIV_BOT.broker, symbol: DERIV_BOT.symbol, magic: DERIV_BOT.magic },
 ];
 
 function localFileUrl(dataDir) {
@@ -342,6 +349,26 @@ export async function saveHeartbeat(botId, body) {
     [botId, now, json]
   );
   return now;
+}
+
+export async function saveBotState(botId, body) {
+  const json = JSON.stringify(body ?? {});
+  await run(
+    `INSERT INTO bot_state(bot_id, body, updated_at) VALUES(?, ?, ?)
+     ON CONFLICT(bot_id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at`,
+    [botId, json, new Date().toISOString()]
+  );
+}
+
+export async function getBotState(botId) {
+  if (!botId) return null;
+  const row = await one('SELECT body FROM bot_state WHERE bot_id = ?', [botId]);
+  if (!row) return null;
+  try {
+    return JSON.parse(row.body);
+  } catch {
+    return null;
+  }
 }
 
 export async function getHeartbeat(botId) {

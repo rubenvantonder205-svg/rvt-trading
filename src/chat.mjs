@@ -46,8 +46,9 @@ async function resolveBot(botId) {
   return bots[0] || null;
 }
 
-function phraseFor(online, tradingEnabled) {
-  if (!online) return 'Bot offline - MT5 not connected';
+function phraseFor(online, tradingEnabled, error, source) {
+  if (error) return 'Bot error';
+  if (!online) return source === 'deriv' ? 'Bot offline' : 'Bot offline - MT5 not connected';
   if (tradingEnabled) return 'Bot ON - trading';
   return 'Bot OFF';
 }
@@ -79,13 +80,14 @@ export async function buildSnapshot(selectedId) {
   const yesterdayTrades = trades.filter((t) => t.date === report.yesterdayDate);
   const todayTrades = trades.filter((t) => t.date === report.todayDate);
 
-  const phrase = phraseFor(online, tradingEnabled);
+  const phrase = phraseFor(online, tradingEnabled, body.error, body.source);
   const allBots = [];
   for (const bot of await listBots()) {
     const beat = await getHeartbeat(bot.id);
     const botOnline = Boolean(beat && Date.now() - beat.received_at <= OFFLINE_MS);
     const botRows = await listTrades(bot.id);
     const botReport = buildReport(botRows.map((row) => ({ closeTime: row.close_time, net: row.net })));
+    const beatBody = beat?.body || {};
     const summary = {
       id: bot.id,
       name: bot.name,
@@ -93,7 +95,7 @@ export async function buildSnapshot(selectedId) {
       symbol: bot.symbol,
       magic: bot.magic,
       online: botOnline,
-      phrase: phraseFor(botOnline, bot.tradingEnabled),
+      phrase: phraseFor(botOnline, bot.tradingEnabled, beatBody.error, beatBody.source || (bot.id === 'crash600-deriv' ? 'deriv' : null)),
       trading_enabled: bot.tradingEnabled,
       all_time: botReport.totals,
       today: botReport.today,
