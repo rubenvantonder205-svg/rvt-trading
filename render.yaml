@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: rvt-trading
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_BASE_URL
+        value: https://api.x.ai/v1
+      - key: AI_MODEL
+        value: grok-4
+      - key: SESSION_SECRET
+        generateValue: true

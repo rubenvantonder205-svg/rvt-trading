@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="RVT Trading">
+  <line x1="14" y1="46" x2="14" y2="54" stroke="#FF4D6A" stroke-width="2" stroke-linecap="round"/>
+  <rect x="10.5" y="48" width="7" height="8" rx="1" fill="#FF4D6A"/>
+  <line x1="28" y1="18" x2="28" y2="54" stroke="#3DFF8A" stroke-width="2.25" stroke-linecap="round"/>
+  <rect x="23" y="34" width="10" height="16" rx="1.2" fill="#3DFF8A"/>
+  <path d="M28 8 L31.2 16 H24.8 Z" fill="#3DFF8A"/>
+  <line x1="44" y1="28" x2="44" y2="50" stroke="#FF4D6A" stroke-width="2" stroke-linecap="round"/>
+  <rect x="40.5" y="32" width="7" height="12" rx="1" fill="#FF4D6A"/>
+  <path d="M8 56 H56" stroke="#2A2A2A" stroke-width="1.5" stroke-linecap="round"/>
+</svg>
