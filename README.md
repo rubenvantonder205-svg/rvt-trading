@@ -195,3 +195,7 @@ The names of the settings, for whoever is filling in the host, are:
 - `DERIV_APP_ID` (your Deriv app id; required with the token; no public default)
 - `DERIV_BOT_ENABLED` (`false` until the token is set, then `true`)
 - `DERIV_ALLOW_LIVE` (leave `false`)
+
+## Live charts
+
+Open **Charts** (`#/charts`) after signing in. It shows a candlestick chart for each bot's symbol (M1, M5, M15, H1), refreshed every 4 seconds. Candles come from Deriv's public price socket through `GET /api/chart?bot=<id>&tf=M5`, which needs your login and caches for 3 seconds. No token is used. The chart overlays EMA 10/14/50 and the raw-bar stochastic (10/90 lines), entry arrows and exit results from the trades table, and the open position's entry and stop-loss lines. Bots whose symbol has no free Deriv feed (such as SMASH) show a short note instead. The chart library is lightweight-charts 4.2.3 (Apache 2.0), served from `public/vendor/`.
