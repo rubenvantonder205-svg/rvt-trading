@@ -888,6 +888,13 @@ async function renderCharts() {
     });
     tfRow.append(b);
   }
+  const refreshBtn = el('button', 'cx-refresh', '');
+  refreshBtn.type = 'button';
+  refreshBtn.setAttribute('aria-label', 'Refresh chart and account');
+  refreshBtn.title = 'Refresh now';
+  refreshBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Refresh</span>';
+  tfRow.append(refreshBtn);
+  refreshBtn.addEventListener('click', () => refreshChart({ force: true }));
   const emaBtn = el('button', 'cx-pill cx-small' + (chartState.showEma ? ' active' : ''), 'EMA 10/14/50');
   emaBtn.type = 'button';
   const stoBtn = el('button', 'cx-pill cx-small' + (chartState.showStoch ? ' active' : ''), 'Stochastic');
@@ -911,6 +918,7 @@ async function renderCharts() {
   const foot = el('p', 'note cx-foot', '');
   panel.append(botRow, tools, head, mainBox, stochLabel, stochBox, note, foot);
   root.append(panel);
+  const acct = buildAccountPanel(root);
 
   const LW = window.LightweightCharts;
   const base = {
@@ -947,7 +955,7 @@ async function renderCharts() {
   link(main, stoch);
   link(stoch, main);
 
-  const ctx = { main, stoch, candle, emaSeries, kSeries, key: '', lastTime: 0, lines: [], tradeLines: [], tradeSig: '', lastBar: null, els: { symbolEl, priceEl, ohlcEl, note, foot, mainBox, stochBox, stochLabel } };
+  const ctx = { main, stoch, candle, emaSeries, kSeries, key: '', lastTime: 0, lines: [], tradeLines: [], tradeSig: '', lastBar: null, els: { symbolEl, priceEl, ohlcEl, note, foot, mainBox, stochBox, stochLabel, refreshBtn }, acct };
   chartState.ctx = ctx;
   const ohlcText = (bar) => 'O ' + chartPrice(bar.open) + '  H ' + chartPrice(bar.high) + '  L ' + chartPrice(bar.low) + '  C ' + chartPrice(bar.close);
   main.subscribeCrosshairMove((param) => {
@@ -972,14 +980,22 @@ async function renderCharts() {
   }, CHART_REFRESH_MS);
 }
 
-async function refreshChart() {
+async function refreshChart(options = {}) {
   const ctx = chartState.ctx;
-  if (!ctx || chartState.busy) return;
+  if (!ctx) return;
+  const force = Boolean(options.force);
+  if (chartState.busy) {
+    if (force) chartState.again = true;
+    return;
+  }
   chartState.busy = true;
   const botId = state.botId;
   const tf = chartState.tf;
+  const btn = ctx.els.refreshBtn;
+  const started = Date.now();
+  if (force && btn) { btn.disabled = true; btn.classList.add('spinning'); }
   try {
-    const data = await api('/api/chart?bot=' + encodeURIComponent(botId) + '&tf=' + encodeURIComponent(tf));
+    const data = await api('/api/chart?bot=' + encodeURIComponent(botId) + '&tf=' + encodeURIComponent(tf) + (force ? '&fresh=1' : ''));
     if (chartState.ctx !== ctx || botId !== state.botId || tf !== chartState.tf) return;
     applyChart(ctx, data);
   } catch (error) {
@@ -987,15 +1003,255 @@ async function refreshChart() {
     ctx.els.note.hidden = false;
     ctx.els.note.textContent = error.message || 'The chart could not load.';
   } finally {
+    if (force && btn) {
+      const wait = Math.max(0, 500 - (Date.now() - started));
+      setTimeout(() => { btn.disabled = false; btn.classList.remove('spinning'); }, wait);
+    }
     chartState.busy = false;
-    const again = chartState.ctx === ctx && (botId !== state.botId || tf !== chartState.tf);
-    if (again) refreshChart();
+    const again = chartState.ctx === ctx && (chartState.again || botId !== state.botId || tf !== chartState.tf);
+    chartState.again = false;
+    if (again) refreshChart({ force: Boolean(options.force) });
   }
+}
+
+
+// ---------- Account panel, open trades and manual trade buttons ----------
+function buildAccountPanel(root) {
+  const box = el('section', 'panel cx-acct');
+  const head = el('div', 'cx-acct-head');
+  const title = el('h2', '', 'Account');
+  const live = el('span', 'cx-live offline', 'No data yet');
+  head.append(title, live);
+  const grid = el('div', 'cx-metrics');
+  const cells = {};
+  for (const [key, label] of [['balance', 'Balance'], ['equity', 'Equity'], ['floating', 'Open P&L'], ['today', "Today's P&L"], ['entries', 'Entries today'], ['caps', 'Daily caps']]) {
+    const cell = el('div', 'cx-metric');
+    cell.append(el('span', 'k', label));
+    const value = el('b', '', '—');
+    cell.append(value);
+    grid.append(cell);
+    cells[key] = value;
+  }
+  const notice = el('p', 'note cx-acct-note', '');
+  notice.hidden = true;
+
+  const trade = el('div', 'cx-trade');
+  const tradeHead = el('div', 'cx-trade-head');
+  tradeHead.append(el('strong', '', 'Manual trade'), el('span', 'k', 'Deriv demo only · minimum stake · stop-loss set like the bot'));
+  const btns = el('div', 'cx-trade-btns');
+  const sellBtn = el('button', 'cx-sell', 'Sell');
+  sellBtn.type = 'button';
+  const buyBtn = el('button', 'cx-buy', 'Buy');
+  buyBtn.type = 'button';
+  const allBtn = el('button', 'ghost cx-closeall', 'Close all');
+  allBtn.type = 'button';
+  btns.append(sellBtn, buyBtn, allBtn);
+  const tradeNote = el('p', 'note cx-trade-note', '');
+  const tradeMsg = el('p', 'cx-trade-msg', '');
+  tradeMsg.hidden = true;
+  trade.append(tradeHead, btns, tradeNote, tradeMsg);
+
+  const listHead = el('h3', 'cx-list-head', 'Open trades');
+  const list = el('div', 'cx-positions');
+  const readOnly = el('p', 'note cx-readonly', '');
+  readOnly.hidden = true;
+  box.append(head, grid, notice, trade, listHead, list, readOnly);
+  root.append(box);
+
+  const parts = { box, title, live, cells, notice, trade, sellBtn, buyBtn, allBtn, tradeNote, tradeMsg, list, listHead, readOnly, rows: new Map(), data: null, busy: false };
+
+  async function send(path, body, label) {
+    if (parts.busy) return;
+    parts.busy = true;
+    setTradeButtons(parts);
+    parts.tradeMsg.hidden = false;
+    parts.tradeMsg.className = 'cx-trade-msg';
+    parts.tradeMsg.textContent = label;
+    try {
+      const result = await api(path, { method: 'POST', body: JSON.stringify({ ...body, botId: 'crash600-deriv', confirm: true }) });
+      parts.tradeMsg.className = 'cx-trade-msg ok';
+      parts.tradeMsg.textContent = result.message || (result.closing != null ? 'Closing ' + result.closing + ' trade' + (result.closing === 1 ? '' : 's') + '…' : 'Done.');
+    } catch (error) {
+      parts.tradeMsg.className = 'cx-trade-msg bad';
+      parts.tradeMsg.textContent = error.message || 'That did not work.';
+    } finally {
+      parts.busy = false;
+      setTradeButtons(parts);
+      refreshChart({ force: true });
+      setTimeout(() => refreshChart({ force: true }), 1800);
+    }
+  }
+  parts.send = send;
+
+  sellBtn.addEventListener('click', async () => {
+    const ok = await confirmModal(
+      'Open a SELL on Deriv demo?',
+      'This opens a Crash 600 SELL (Down multiplier) on your Deriv DEMO account at the minimum stake, with a stop-loss placed the same way the bot places it. It is a manual trade: the bot will not close it for you. Close it here when you want out.',
+      'Open SELL'
+    );
+    if (ok) send('/api/manual/open', { side: 'sell' }, 'Placing the sell…');
+  });
+  buyBtn.addEventListener('click', async () => {
+    const ok = await confirmModal(
+      'Open a BUY on Deriv demo?',
+      'Your rule is never to buy Crash. This opens a Crash 600 BUY (Up multiplier) on your Deriv DEMO account at the minimum stake. Continue?',
+      'Open BUY'
+    );
+    if (ok) send('/api/manual/open', { side: 'buy' }, 'Placing the buy…');
+  });
+  allBtn.addEventListener('click', async () => {
+    const ok = await confirmModal('Close all trades?', 'This closes every open trade on the Deriv demo account for this bot, including the bot’s own trade.', 'Close all');
+    if (ok) send('/api/manual/close-all', {}, 'Closing everything…');
+  });
+  return parts;
+}
+
+function setTradeButtons(parts) {
+  const account = parts.data;
+  const manual = account?.manual || { supported: false };
+  const can = Boolean(manual.available) && !parts.busy;
+  parts.sellBtn.disabled = !can;
+  parts.buyBtn.disabled = !can || !manual.allowBuy;
+  parts.allBtn.disabled = !can || !(account?.positions?.length);
+  parts.box.classList.toggle('busy', parts.busy);
+}
+
+function ageText(seconds) {
+  if (seconds == null) return 'never';
+  if (seconds < 90) return seconds + 's ago';
+  if (seconds < 5400) return Math.round(seconds / 60) + ' min ago';
+  return Math.round(seconds / 3600) + ' h ago';
+}
+
+function openFor(ms) {
+  if (!ms) return '—';
+  const sec = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (sec < 90) return sec + 's';
+  if (sec < 5400) return Math.floor(sec / 60) + 'm ' + (sec % 60) + 's';
+  return Math.floor(sec / 3600) + 'h ' + Math.floor((sec % 3600) / 60) + 'm';
+}
+
+function applyAccount(ctx, data) {
+  const parts = ctx.acct;
+  const account = data.account;
+  if (!parts || !account) return;
+  parts.data = account;
+  const cur = account.currency || 'USD';
+  parts.title.textContent = 'Account · ' + (data.bot?.name || '');
+  parts.live.className = 'cx-live ' + (account.online ? 'online' : 'offline');
+  parts.live.textContent = account.hasHeartbeat
+    ? (account.online ? 'Live · ' : 'Offline · last seen ') + ageText(account.ageSeconds)
+    : 'No heartbeat yet';
+  const c = parts.cells;
+  c.balance.textContent = money(account.balance, cur);
+  c.equity.textContent = money(account.equity, cur);
+  c.floating.textContent = account.floating == null ? '—' : money(account.floating, cur, true);
+  c.floating.className = account.floating == null ? '' : pnlClass(account.floating);
+  c.today.textContent = account.todayPnl == null ? '—' : money(account.todayPnl, cur, true);
+  c.today.className = account.todayPnl == null ? '' : pnlClass(account.todayPnl);
+  c.entries.textContent = account.entriesToday == null ? '—' : account.entriesToday + (account.maxTrades ? ' / ' + account.maxTrades : '');
+  const capUp = account.profitCap != null ? '+' + money(account.profitCap, cur) : '—';
+  const capDown = account.lossCap != null ? '−' + money(account.lossCap, cur) : '—';
+  c.caps.textContent = capUp + '\n' + capDown;
+  const noteText = account.error || (account.dayStopped ? 'A daily cap was reached. The bot will not open new trades until South African midnight.' : '') || account.notice || '';
+  parts.notice.hidden = !noteText;
+  parts.notice.textContent = noteText;
+  if (!account.online && account.hasHeartbeat) {
+    parts.notice.hidden = false;
+    parts.notice.textContent = 'This bot is offline, so the numbers below are the last it sent.';
+  }
+
+  const manual = account.manual || { supported: false };
+  parts.trade.hidden = !manual.supported;
+  parts.readOnly.hidden = manual.supported;
+  parts.readOnly.textContent = manual.supported ? '' : manual.reason || 'Read-only.';
+  if (manual.supported) {
+    let line = '';
+    if (!manual.available) line = manual.reason || 'Manual trading is not available right now.';
+    else if (!manual.allowBuy) line = 'Buy is switched off on the server because your rule is never to buy Crash.';
+    parts.tradeNote.textContent = line;
+    parts.tradeNote.hidden = !line;
+  }
+  setTradeButtons(parts);
+
+  // Open trades, updated in place so a click is never lost to a redraw.
+  const seen = new Set();
+  const canClose = manual.supported && manual.available;
+  parts.listHead.textContent = 'Open trades (' + account.positions.length + ')';
+  if (!account.positions.length && !parts.list.querySelector('.cx-empty-row')) {
+    parts.list.replaceChildren(el('p', 'note cx-empty-row', account.online ? 'No open trades.' : 'No open trades reported.'));
+    parts.rows.clear();
+  }
+  if (account.positions.length) parts.list.querySelector('.cx-empty-row')?.remove();
+  for (const p of account.positions) {
+    const key = p.ticket || (p.side + ':' + p.entry);
+    seen.add(key);
+    let row = parts.rows.get(key);
+    if (!row) {
+      row = buildPositionRow(parts, p);
+      parts.rows.set(key, row);
+      parts.list.append(row.node);
+    }
+    row.update(p, cur, canClose);
+  }
+  for (const [key, row] of Array.from(parts.rows.entries())) {
+    if (!seen.has(key)) {
+      row.node.remove();
+      parts.rows.delete(key);
+    }
+  }
+}
+
+function buildPositionRow(parts, p) {
+  const node = el('article', 'cx-pos');
+  const top = el('div', 'cx-pos-top');
+  const left = el('div', 'cx-pos-id');
+  const side = el('span', 'side ' + p.side, p.side === 'buy' ? 'BUY' : 'SELL');
+  const ticket = el('strong', '', '#' + (p.ticket || '—'));
+  const badge = el('span', 'cx-badge', 'MANUAL');
+  badge.hidden = !p.manual;
+  left.append(side, ticket, badge);
+  const pnl = el('b', 'cx-pos-pnl', '—');
+  top.append(left, pnl);
+  const grid = el('div', 'cx-pos-grid');
+  const fields = {};
+  for (const [key, label] of [['entry', 'Entry'], ['now', 'Now'], ['stop', 'Stop-loss'], ['size', 'Size'], ['open', 'Open for']]) {
+    const cell = el('div', 'cx-pos-cell');
+    cell.append(el('span', 'k', label));
+    const value = el('b', '', '—');
+    cell.append(value);
+    grid.append(cell);
+    fields[key] = value;
+  }
+  const close = el('button', 'ghost cx-close', 'Close');
+  close.type = 'button';
+  close.addEventListener('click', async () => {
+    const ok = await confirmModal('Close trade #' + (p.ticket || '') + '?', 'This closes the trade now on your Deriv demo account at the current price.', 'Close trade');
+    if (ok) parts.send('/api/manual/close', { contractId: Number(p.ticket) }, 'Closing the trade…');
+  });
+  node.append(top, grid, close);
+  return {
+    node,
+    update(next, cur, canCloseNow) {
+      p = next;
+      pnl.textContent = money(next.profit, cur, true);
+      pnl.className = 'cx-pos-pnl ' + pnlClass(next.profit);
+      fields.entry.textContent = chartPrice(next.entry);
+      fields.now.textContent = chartPrice(next.current);
+      fields.stop.textContent = next.sl == null ? 'none' : chartPrice(next.sl);
+      fields.size.textContent = next.size == null ? '—' : (next.sizeKind === 'stake' ? money(next.size, cur) + ' stake' : next.size + ' lots');
+      fields.open.textContent = openFor(next.openedAt ? next.openedAt * 1000 : 0);
+      badge.hidden = !next.manual;
+      close.hidden = !canCloseNow;
+      close.disabled = parts.busy;
+    },
+  };
 }
 
 function shiftTime(t) { return t + TZ_SHIFT; }
 
 function applyChart(ctx, data) {
+  applyAccount(ctx, data);
   const { symbolEl, priceEl, note, foot, mainBox, stochBox, stochLabel } = ctx.els;
   if (!data.supported) {
     symbolEl.textContent = data.bot?.name || 'Chart';
@@ -1061,7 +1317,7 @@ function applyChart(ctx, data) {
         position: t.side === 'sell' ? 'aboveBar' : 'belowBar',
         shape: t.side === 'sell' ? 'arrowDown' : 'arrowUp',
         color: t.side === 'sell' ? '#ff4d6a' : '#3dff8a',
-        text: t.side === 'sell' ? 'SELL' : 'BUY',
+        text: (t.manual ? 'M ' : '') + (t.side === 'sell' ? 'SELL' : 'BUY'),
       });
     }
     addMarker({
@@ -1079,7 +1335,7 @@ function applyChart(ctx, data) {
       position: p.side === 'sell' ? 'aboveBar' : 'belowBar',
       shape: p.side === 'sell' ? 'arrowDown' : 'arrowUp',
       color: '#ffb020',
-      text: (p.side === 'sell' ? 'SELL' : 'BUY') + ' open',
+      text: (p.manual ? 'M ' : '') + (p.side === 'sell' ? 'SELL' : 'BUY') + ' open',
     });
   }
   markers.sort((a, b) => a.time - b.time);
@@ -1089,7 +1345,7 @@ function applyChart(ctx, data) {
   for (const line of ctx.lines) ctx.candle.removePriceLine(line);
   ctx.lines = [];
   for (const p of data.positions) {
-    const tag = p.side === 'sell' ? 'SELL' : 'BUY';
+    const tag = (p.manual ? 'M ' : '') + (p.side === 'sell' ? 'SELL' : 'BUY');
     ctx.lines.push(ctx.candle.createPriceLine({ price: p.entry, color: '#ffb020', lineWidth: 1, lineStyle: 0, axisLabelVisible: true, title: tag + ' entry' }));
     if (p.sl != null) ctx.lines.push(ctx.candle.createPriceLine({ price: p.sl, color: '#ff4d6a', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'Stop' }));
     if (p.tp != null) ctx.lines.push(ctx.candle.createPriceLine({ price: p.tp, color: '#3dff8a', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'Target' }));

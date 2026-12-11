@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildAccount,
   buildIndicators,
   buildPositions,
   buildTrades,
@@ -133,4 +134,62 @@ test('payload for a supported and an unsupported bot', async () => {
   assert.match(no.reason, /no free Deriv price feed/);
   const badTf = await chartPayload({ bot: { id: 'crash600', name: 'Crash', symbol: 'Crash 600 Index' }, tf: 'D1', source, trades: [], heartbeat: null });
   assert.equal(badTf.supported, false);
+});
+
+test('account panel: numbers come from the heartbeat, manual P&L counts toward today', () => {
+  const body = {
+    balance: 10000, equity: 10001.5, currency: 'USD', daily_pnl: 2, manual_floating: 0.5,
+    entries_today: 3, max_trades: 10, profit_cap: 80, loss_cap: 15,
+    positions: [
+      { ticket: 11, side: 'sell', price_open: 100, sl: 120, time: '2026-12-11T00:01:10.000Z', profit: 0.7, swap: 0.1, manual: true, stake: 1 },
+      { ticket: 12, side: 'sell', price_open: 101, sl: 121, time: '2026-12-11T00:02:10.000Z', profit: -0.2 },
+    ],
+  };
+  const hb = { received_at: 1000, body };
+  const deriv = buildAccount({ bot: { id: 'crash600-deriv' }, heartbeat: hb, now: 2000, offlineMs: 120000, granularity: 300, marketPrice: 99, manual: { available: true } });
+  assert.equal(deriv.online, true);
+  assert.equal(deriv.balance, 10000);
+  assert.equal(deriv.floating, 0.6);
+  assert.equal(deriv.todayPnl, 2.5);
+  assert.equal(deriv.positions.length, 2);
+  assert.equal(deriv.positions[0].manual, true);
+  assert.equal(deriv.positions[1].manual, false);
+  assert.equal(deriv.manual.supported, true);
+  assert.equal(deriv.manual.available, true);
+  const mt5 = buildAccount({ bot: { id: 'crash600' }, heartbeat: hb, now: 2000, offlineMs: 120000, granularity: 300, marketPrice: 99, manual: { available: true } });
+  assert.equal(mt5.manual.supported, false);
+  assert.equal(mt5.manual.available, false);
+  assert.match(mt5.manual.reason, /Deriv demo bot/);
+  const stale = buildAccount({ bot: { id: 'crash600-deriv' }, heartbeat: hb, now: 900000, offlineMs: 120000, granularity: 300, marketPrice: 99 });
+  assert.equal(stale.online, false);
+  assert.equal(stale.floating, null);
+  assert.equal(stale.positions.length, 0);
+  const none = buildAccount({ bot: { id: 'smash' }, heartbeat: null, now: 2000, offlineMs: 120000, granularity: 300, marketPrice: null });
+  assert.equal(none.hasHeartbeat, false);
+  assert.equal(none.balance, null);
+});
+
+test('manual closed trades are flagged for chart markers', () => {
+  const list = candles(20);
+  const start = list[0].time;
+  const iso = (t) => new Date(t * 1000).toISOString();
+  const mk = (id, comment) => ({ deal_ticket: id, side: 'sell', open_time: iso(start + 310), close_time: iso(start + 905), open_price: 110, close_price: 108, net: 1, comment });
+  const out = buildTrades([mk('a', 'manual'), mk('b', 'Crash 600 V2 (Deriv)')], list, 300);
+  assert.equal(out.find((t) => t.id === 'a').manual, true);
+  assert.equal(out.find((t) => t.id === 'b').manual, false);
+});
+
+test('fresh refresh bypasses the short candle cache but still shares requests', async () => {
+  let calls = 0;
+  let clock = 0;
+  const source = createCandleSource({ ttlMs: 3000, now: () => clock, fetchImpl: async () => { calls += 1; return candles(5); } });
+  await source.get('CRASH600', 300);
+  clock = 1500;
+  await source.get('CRASH600', 300);
+  assert.equal(calls, 1);
+  await source.get('CRASH600', 300, { fresh: true });
+  assert.equal(calls, 2);
+  clock = 1900;
+  await source.get('CRASH600', 300, { fresh: true });
+  assert.equal(calls, 2, 'rapid repeat refreshes within 1s reuse the last fetch');
 });

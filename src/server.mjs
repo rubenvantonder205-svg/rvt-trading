@@ -41,6 +41,20 @@ const publicDir = path.join(rootDir, 'public');
 const eaPath = path.join(rootDir, 'ea', 'Crash 600 V2.00 Web.mq5');
 const OFFLINE_MS = 120_000;
 const candleSource = createCandleSource();
+const MANUAL_BOT_ID = 'crash600-deriv';
+let derivBot = null;
+
+export function setDerivBot(handle) {
+  derivBot = handle || null;
+}
+
+function manualStatusFor(bot) {
+  if (bot.id !== MANUAL_BOT_ID) return null;
+  if (!derivBot || typeof derivBot.manualStatus !== 'function') {
+    return { available: false, reason: 'The Deriv bot is not running on this server.', allowBuy: false };
+  }
+  return derivBot.manualStatus();
+}
 const SESSION_MS = 14 * 24 * 60 * 60 * 1000;
 
 const DUMMY_HASH = hashPassword('not-the-owner-password');
@@ -795,6 +809,62 @@ async function handle(req, res) {
     return;
   }
 
+  if (method === 'POST' && pathname.startsWith('/api/manual/')) {
+    // Demo-only manual trading on the Deriv bot. Same-origin, logged-in,
+    // JSON, and an explicit confirm flag are all required.
+    if (!req.headers.origin || !originAllowed(req)) {
+      sendJson(res, 403, { error: 'Blocked.' });
+      return;
+    }
+    if (!String(req.headers['content-type'] || '').toLowerCase().includes('application/json')) {
+      sendJson(res, 415, { error: 'Send JSON.' });
+      return;
+    }
+    const user = await requireUser(req, res);
+    if (!user) return;
+    if (rateLimit('manual:' + user.id, 20, 60 * 1000)) {
+      sendJson(res, 429, { error: 'Too many manual clicks. Wait a minute.' });
+      return;
+    }
+    const body = await readBody(req);
+    if (String(body.botId || '') !== MANUAL_BOT_ID) {
+      sendJson(res, 400, { error: 'Manual trading is only available on the Deriv demo bot.' });
+      return;
+    }
+    if (body.confirm !== true) {
+      sendJson(res, 400, { error: 'Confirm the trade first.' });
+      return;
+    }
+    if (!derivBot || typeof derivBot.manualOpen !== 'function') {
+      sendJson(res, 503, { error: 'The Deriv bot is not running on this server.' });
+      return;
+    }
+    let result;
+    if (pathname === '/api/manual/open') {
+      const side = String(body.side || '').toLowerCase();
+      if (side !== 'buy' && side !== 'sell') {
+        sendJson(res, 400, { error: 'Choose buy or sell.' });
+        return;
+      }
+      result = await derivBot.manualOpen(side);
+    } else if (pathname === '/api/manual/close') {
+      const id = Number(body.contractId);
+      if (!Number.isSafeInteger(id) || id <= 0) {
+        sendJson(res, 400, { error: 'Choose a trade to close.' });
+        return;
+      }
+      result = await derivBot.manualClose(id);
+    } else if (pathname === '/api/manual/close-all') {
+      result = await derivBot.manualClose('all');
+    } else {
+      sendJson(res, 404, { error: 'Not found' });
+      return;
+    }
+    if (result.ok) sendJson(res, 200, { ok: true, message: result.message || null, closing: result.closing ?? null, contractId: result.contractId ?? null });
+    else sendJson(res, result.status || 409, { ok: false, error: result.error });
+    return;
+  }
+
   if (method === 'GET' && pathname === '/api/chart') {
     if (!await requireUser(req, res)) return;
     const bot = await requestedBot(url);
@@ -809,6 +879,8 @@ async function handle(req, res) {
         source: candleSource,
         trades: await listTrades(bot.id),
         heartbeat: await getHeartbeat(bot.id),
+        manual: manualStatusFor(bot),
+        fresh: url.searchParams.get('fresh') === '1',
         offlineMs: OFFLINE_MS,
       });
       sendJson(res, 200, payload);
@@ -1056,6 +1128,7 @@ export async function startServer(options = {}) {
   await openDatabase({ dataDir, useRemote: !options.dataDir });
   const host = options.host ?? process.env.HOST ?? '0.0.0.0';
   const port = options.port ?? Number(process.env.PORT || 8787);
+  if (options.derivBot) setDerivBot(options.derivBot);
   const server = http.createServer((req, res) => {
     handle(req, res).catch((error) => {
       const status = error.status || 500;
@@ -1079,6 +1152,7 @@ export async function startServer(options = {}) {
         host,
         dataDir,
         close: () => new Promise((done) => {
+          if (options.derivBot) setDerivBot(null);
           server.close(() => {
             closeDatabase();
             done();
@@ -1094,6 +1168,7 @@ if (isMain) {
   startServer().then(({ port, host }) => {
     console.log(`RVT Trading desk listening on ${host}:${port}`);
     const deriv = startDerivBot();
+    setDerivBot(deriv);
     const keepAlive = startKeepAlive();
     const shutdown = () => {
       deriv.stop();

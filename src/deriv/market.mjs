@@ -26,8 +26,8 @@ export function resolveCrash600(symbols) {
     || matches[0];
 }
 
-export function multiplierTerms(available) {
-  const rows = (Array.isArray(available) ? available : []).filter((row) => row && row.contract_type === 'MULTDOWN');
+export function multiplierTerms(available, contractType = 'MULTDOWN') {
+  const rows = (Array.isArray(available) ? available : []).filter((row) => row && row.contract_type === contractType);
   if (!rows.length) return null;
   const multipliers = rows.flatMap((row) => (Array.isArray(row.multiplier_range) ? row.multiplier_range : []))
     .map(Number)

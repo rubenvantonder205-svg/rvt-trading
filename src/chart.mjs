@@ -135,10 +135,10 @@ export function createCandleSource(options = {}) {
   }
 
   return {
-    async get(code, granularity) {
+    async get(code, granularity, opts = {}) {
       const key = `${code}:${granularity}`;
       const hit = cache.get(key);
-      if (hit && now() - hit.at < ttl) return hit.value;
+      if (hit && now() - hit.at < (opts.fresh ? 1000 : ttl)) return hit.value;
       if (inflight.has(key)) return inflight.get(key);
       const promise = load(code, granularity)
         .then((value) => {
@@ -203,6 +203,7 @@ export function buildTrades(rows, candles, granularity) {
       closePrice: finite(row.close_price),
       net: finite(row.net) ?? 0,
       reason: row.exit_reason || '',
+      manual: String(row.comment || '').toLowerCase().startsWith('manual'),
     });
   }
   return out;
@@ -217,24 +218,79 @@ export function buildPositions(heartbeat, nowMs, offlineMs, granularity) {
       ticket: p.ticket == null ? '' : String(p.ticket),
       side: p.side === 'buy' ? 'buy' : 'sell',
       entry: finite(p.price_open),
+      current: finite(p.price_current),
       sl: finite(p.sl) > 0 ? finite(p.sl) : null,
       tp: finite(p.tp) > 0 ? finite(p.tp) : null,
+      size: finite(p.stake) ?? finite(p.volume),
+      sizeKind: p.stake != null ? 'stake' : 'lots',
       openTime: openedAt == null ? null : bucket(openedAt, granularity),
-      profit: finite(p.profit),
+      openedAt,
+      profit: (finite(p.profit) ?? 0) + (finite(p.swap) ?? 0),
+      manual: Boolean(p.manual),
     };
   }).filter((p) => p.entry != null);
 }
 
-export async function chartPayload({ bot, tf, source, trades, heartbeat, now = Date.now(), offlineMs = 120_000 }) {
+function round2(value) {
+  return Math.round(value * 100) / 100;
+}
+
+// Account numbers for the panel under the chart. All of it comes from the
+// bot's latest heartbeat. Nothing here talks to a broker.
+export function buildAccount({ bot, heartbeat, now, offlineMs, granularity, marketPrice, manual }) {
+  const body = heartbeat?.body || {};
+  const online = Boolean(heartbeat && now - heartbeat.received_at <= offlineMs);
+  const positions = buildPositions(heartbeat, now, offlineMs, granularity).map((p) => ({
+    ...p,
+    current: p.current ?? marketPrice ?? null,
+    profit: round2(p.profit),
+  }));
+  const floating = round2(positions.reduce((sum, p) => sum + p.profit, 0));
+  const dailyPnl = finite(body.daily_pnl);
+  const manualFloating = finite(body.manual_floating) ?? 0;
+  const supported = bot.id === 'crash600-deriv';
+  return {
+    hasHeartbeat: Boolean(heartbeat),
+    online,
+    ageSeconds: heartbeat ? Math.max(0, Math.floor((now - heartbeat.received_at) / 1000)) : null,
+    currency: body.currency || 'USD',
+    balance: finite(body.balance),
+    equity: finite(body.equity),
+    floating: online ? floating : null,
+    todayPnl: dailyPnl == null ? null : round2(dailyPnl + manualFloating),
+    entriesToday: finite(body.entries_today),
+    maxTrades: finite(body.max_trades),
+    profitCap: finite(body.profit_cap),
+    lossCap: finite(body.loss_cap),
+    dayStopped: Boolean(body.day_stopped),
+    error: body.error || null,
+    notice: body.notice || null,
+    positions,
+    manual: supported
+      ? { supported: true, available: Boolean(manual?.available), reason: manual?.reason || null, allowBuy: Boolean(manual?.allowBuy) }
+      : { supported: false, available: false, reason: 'Manual trading is only available for the Deriv demo bot. This view is read-only.', allowBuy: false },
+  };
+}
+
+export async function chartPayload({ bot, tf, source, trades, heartbeat, manual = null, fresh = false, now = Date.now(), offlineMs = 120_000 }) {
   const tfKey = String(tf || DEFAULT_TF).toUpperCase();
   const granularity = timeframeSeconds(tfKey);
   const base = { bot: { id: bot.id, name: bot.name, symbol: bot.symbol }, timeframes: Object.keys(TIMEFRAMES) };
-  if (!granularity) return { ...base, supported: false, reason: 'That timeframe is not available.' };
+  const accountFor = (marketPrice) => buildAccount({
+    bot, heartbeat, now, offlineMs, granularity: granularity || TIMEFRAMES.M5, marketPrice, manual,
+  });
+  if (!granularity) return { ...base, supported: false, reason: 'That timeframe is not available.', account: accountFor(null) };
   const code = chartSymbol(bot.symbol);
   if (!code) {
-    return { ...base, tf: tfKey, supported: false, reason: `There is no free Deriv price feed for ${bot.symbol || 'this symbol'}, so this bot has no chart here.` };
+    return {
+      ...base,
+      tf: tfKey,
+      supported: false,
+      reason: 'There is no free Deriv price feed for ' + (bot.symbol || 'this symbol') + ', so this bot has no chart here.',
+      account: accountFor(null),
+    };
   }
-  const { symbol, candles, stale } = await source.get(code, granularity);
+  const { symbol, candles, stale } = await source.get(code, granularity, { fresh });
   return {
     ...base,
     supported: true,
@@ -247,5 +303,6 @@ export async function chartPayload({ bot, tf, source, trades, heartbeat, now = D
     indicators: buildIndicators(candles),
     trades: buildTrades(trades, candles, granularity),
     positions: buildPositions(heartbeat, now, offlineMs, granularity),
+    account: accountFor(candles.length ? candles[candles.length - 1].close : null),
   };
 }
