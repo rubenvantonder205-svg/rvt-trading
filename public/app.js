@@ -5,6 +5,7 @@ const authView = document.getElementById('view-auth');
 const views = {
   dashboard: document.getElementById('view-dashboard'),
   bots: document.getElementById('view-bots'),
+  charts: document.getElementById('view-charts'),
   history: document.getElementById('view-history'),
   settings: document.getElementById('view-settings'),
 };
@@ -241,6 +242,10 @@ function renderDashboard() {
   }
   wrap.append(el('p', 'switch-help', help));
   root.append(wrap);
+
+  const chartLink = el('a', 'ghost cx-link', 'View live chart');
+  chartLink.href = '#/charts';
+  root.append(chartLink);
 
   const cards = el('div', `cards${dash.online ? '' : ' dim'}`);
   cards.append(metric('Balance', money(dash.account?.balance), false));
@@ -754,7 +759,13 @@ function renderBots(bots) {
       selectBot(bot.id);
       location.hash = '#/';
     });
-    card.append(mark, copy, open);
+    const chart = el('button', 'ghost', 'Chart');
+    chart.type = 'button';
+    chart.addEventListener('click', () => {
+      selectBot(bot.id);
+      location.hash = '#/charts';
+    });
+    card.append(mark, copy, open, chart);
     list.append(card);
   }
   root.append(list);
@@ -821,9 +832,299 @@ function stopPolling() {
   state.polling = null;
 }
 
+
+// ---------- Live chart page ----------
+const CHART_REFRESH_MS = 4000;
+const chartState = { tf: localStorage.getItem('rvt-tf') || 'M5', showEma: true, showStoch: true, timer: null, ctx: null, busy: false };
+const EMA_COLORS = { 10: '#ffb020', 14: '#5eb5ff', 50: '#c084fc' };
+const TZ_SHIFT = -new Date().getTimezoneOffset() * 60;
+
+function destroyChart() {
+  if (chartState.timer) clearInterval(chartState.timer);
+  chartState.timer = null;
+  const ctx = chartState.ctx;
+  chartState.ctx = null;
+  if (!ctx) return;
+  try { ctx.main.remove(); } catch { /* already gone */ }
+  try { ctx.stoch.remove(); } catch { /* already gone */ }
+}
+
+function chartPrice(value) {
+  if (value == null || !Number.isFinite(Number(value))) return '—';
+  return Number(value).toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+}
+
+async function renderCharts() {
+  destroyChart();
+  const root = views.charts;
+  clear(root);
+  root.append(el('h1', '', 'Live charts'));
+  if (!window.LightweightCharts) {
+    root.append(el('p', 'form-error', 'The chart library did not load. Refresh the page.'));
+    return;
+  }
+  const botsData = await api('/api/bots');
+  const bots = botsData.bots || [];
+  if (!bots.some((b) => b.id === state.botId) && bots.length) selectBot(bots[0].id);
+
+  const panel = el('section', 'panel cx-panel');
+  const botRow = el('div', 'cx-pills');
+  for (const bot of bots) {
+    const b = el('button', 'cx-pill' + (bot.id === state.botId ? ' active' : ''), bot.name);
+    b.type = 'button';
+    b.addEventListener('click', () => { selectBot(bot.id); renderCharts().catch(() => {}); });
+    botRow.append(b);
+  }
+  const tfRow = el('div', 'cx-pills cx-small');
+  for (const tf of ['M1', 'M5', 'M15', 'H1']) {
+    const b = el('button', 'cx-pill' + (tf === chartState.tf ? ' active' : ''), tf);
+    b.type = 'button';
+    b.dataset.tf = tf;
+    b.addEventListener('click', () => {
+      chartState.tf = tf;
+      localStorage.setItem('rvt-tf', tf);
+      tfRow.querySelectorAll('.cx-pill').forEach((n) => n.classList.toggle('active', n.dataset.tf === tf));
+      refreshChart();
+    });
+    tfRow.append(b);
+  }
+  const emaBtn = el('button', 'cx-pill cx-small' + (chartState.showEma ? ' active' : ''), 'EMA 10/14/50');
+  emaBtn.type = 'button';
+  const stoBtn = el('button', 'cx-pill cx-small' + (chartState.showStoch ? ' active' : ''), 'Stochastic');
+  stoBtn.type = 'button';
+  const tools = el('div', 'cx-tools');
+  tools.append(tfRow, emaBtn, stoBtn);
+
+  const head = el('div', 'cx-head');
+  const title = el('div', 'cx-title');
+  const symbolEl = el('strong', '', 'Loading…');
+  const priceEl = el('span', 'cx-price', '');
+  title.append(symbolEl, priceEl);
+  const ohlcEl = el('div', 'cx-ohlc', '');
+  head.append(title, ohlcEl);
+
+  const mainBox = el('div', 'cx-box cx-main');
+  const stochBox = el('div', 'cx-box cx-stoch');
+  const stochLabel = el('div', 'cx-label', 'Stochastic %K (1,1,1) · lines at 10 and 90');
+  const note = el('p', 'note cx-note', '');
+  note.hidden = true;
+  const foot = el('p', 'note cx-foot', '');
+  panel.append(botRow, tools, head, mainBox, stochLabel, stochBox, note, foot);
+  root.append(panel);
+
+  const LW = window.LightweightCharts;
+  const base = {
+    autoSize: true,
+    layout: { background: { type: 'solid', color: 'transparent' }, textColor: '#a1a1aa', fontFamily: 'JetBrains Mono, ui-monospace, monospace', fontSize: 11 },
+    grid: { vertLines: { color: '#141414' }, horzLines: { color: '#141414' } },
+    rightPriceScale: { borderColor: '#242424', minimumWidth: 74 },
+    timeScale: { borderColor: '#242424', timeVisible: true, secondsVisible: false, rightOffset: 6 },
+    crosshair: { mode: 0, vertLine: { color: '#3a3a3a', labelBackgroundColor: '#1c1c1c' }, horzLine: { color: '#3a3a3a', labelBackgroundColor: '#1c1c1c' } },
+  };
+  const main = LW.createChart(mainBox, base);
+  const stoch = LW.createChart(stochBox, base);
+  const candle = main.addCandlestickSeries({
+    upColor: '#3dff8a', downColor: '#ff4d6a', borderUpColor: '#3dff8a', borderDownColor: '#ff4d6a', wickUpColor: '#3dff8a', wickDownColor: '#ff4d6a',
+    priceLineColor: '#a1a1aa',
+  });
+  const emaSeries = {};
+  for (const period of [10, 14, 50]) {
+    emaSeries[period] = main.addLineSeries({ color: EMA_COLORS[period], lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+  }
+  const kSeries = stoch.addLineSeries({
+    color: '#ffb020', lineWidth: 1, priceLineVisible: false, lastValueVisible: true,
+    autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }),
+  });
+  kSeries.createPriceLine({ price: 90, color: '#ff4d6a', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: '' });
+  kSeries.createPriceLine({ price: 10, color: '#3dff8a', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: '' });
+
+  let syncing = false;
+  const link = (from, to) => from.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+    if (syncing || !range) return;
+    syncing = true;
+    try { to.timeScale().setVisibleLogicalRange(range); } finally { syncing = false; }
+  });
+  link(main, stoch);
+  link(stoch, main);
+
+  const ctx = { main, stoch, candle, emaSeries, kSeries, key: '', lastTime: 0, lines: [], tradeLines: [], tradeSig: '', lastBar: null, els: { symbolEl, priceEl, ohlcEl, note, foot, mainBox, stochBox, stochLabel } };
+  chartState.ctx = ctx;
+  const ohlcText = (bar) => 'O ' + chartPrice(bar.open) + '  H ' + chartPrice(bar.high) + '  L ' + chartPrice(bar.low) + '  C ' + chartPrice(bar.close);
+  main.subscribeCrosshairMove((param) => {
+    const bar = param.seriesData && param.seriesData.get(candle);
+    if (bar) ohlcEl.textContent = ohlcText(bar);
+    else if (ctx.lastBar) ohlcEl.textContent = ohlcText(ctx.lastBar);
+  });
+
+  const applyToggles = () => {
+    for (const s of Object.values(emaSeries)) s.applyOptions({ visible: chartState.showEma });
+    stochBox.hidden = !chartState.showStoch;
+    stochLabel.hidden = !chartState.showStoch;
+  };
+  emaBtn.addEventListener('click', () => { chartState.showEma = !chartState.showEma; emaBtn.classList.toggle('active', chartState.showEma); applyToggles(); });
+  stoBtn.addEventListener('click', () => { chartState.showStoch = !chartState.showStoch; stoBtn.classList.toggle('active', chartState.showStoch); applyToggles(); });
+  applyToggles();
+
+  await refreshChart();
+  chartState.timer = setInterval(() => {
+    if (document.hidden || views.charts.hidden) return;
+    refreshChart();
+  }, CHART_REFRESH_MS);
+}
+
+async function refreshChart() {
+  const ctx = chartState.ctx;
+  if (!ctx || chartState.busy) return;
+  chartState.busy = true;
+  const botId = state.botId;
+  const tf = chartState.tf;
+  try {
+    const data = await api('/api/chart?bot=' + encodeURIComponent(botId) + '&tf=' + encodeURIComponent(tf));
+    if (chartState.ctx !== ctx || botId !== state.botId || tf !== chartState.tf) return;
+    applyChart(ctx, data);
+  } catch (error) {
+    if (chartState.ctx !== ctx) return;
+    ctx.els.note.hidden = false;
+    ctx.els.note.textContent = error.message || 'The chart could not load.';
+  } finally {
+    chartState.busy = false;
+    const again = chartState.ctx === ctx && (botId !== state.botId || tf !== chartState.tf);
+    if (again) refreshChart();
+  }
+}
+
+function shiftTime(t) { return t + TZ_SHIFT; }
+
+function applyChart(ctx, data) {
+  const { symbolEl, priceEl, note, foot, mainBox, stochBox, stochLabel } = ctx.els;
+  if (!data.supported) {
+    symbolEl.textContent = data.bot?.name || 'Chart';
+    priceEl.textContent = '';
+    ctx.candle.setData([]);
+    ctx.key = '';
+    ctx.els.ohlcEl.textContent = '';
+    note.hidden = false;
+    note.textContent = data.reason || 'No chart for this bot.';
+    foot.textContent = '';
+    mainBox.classList.add('cx-empty');
+    stochBox.hidden = true;
+    stochLabel.hidden = true;
+    return;
+  }
+  mainBox.classList.remove('cx-empty');
+  stochBox.hidden = !chartState.showStoch;
+  stochLabel.hidden = !chartState.showStoch;
+  note.hidden = !data.stale;
+  if (data.stale) note.textContent = 'Price feed is slow. Showing the last candles.';
+  const candles = data.candles.map((c) => ({ time: shiftTime(c.time), open: c.open, high: c.high, low: c.low, close: c.close }));
+  if (!candles.length) { note.hidden = false; note.textContent = 'No candles yet.'; return; }
+  const key = data.bot.id + ':' + data.tf;
+  const full = ctx.key !== key;
+  const cut = ctx.lastTime;
+  const pick = (arr) => (full ? arr : arr.filter((p) => p.time >= cut));
+  const setOrUpdate = (series, arr) => {
+    if (full) series.setData(arr);
+    else for (const p of arr) series.update(p);
+  };
+  setOrUpdate(ctx.candle, pick(candles));
+  for (const period of [10, 14, 50]) {
+    const pts = (data.indicators.ema[period] || []).map((p) => ({ time: shiftTime(p.time), value: p.value }));
+    setOrUpdate(ctx.emaSeries[period], pick(pts));
+  }
+  const kpts = (data.indicators.stoch || []).map((p) => ({ time: shiftTime(p.time), value: p.value }));
+  setOrUpdate(ctx.kSeries, pick(kpts));
+  ctx.key = key;
+  ctx.lastTime = candles[candles.length - 1].time;
+  if (full) {
+    const n = candles.length;
+    const bars = window.innerWidth < 700 ? 55 : 110;
+    ctx.main.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - bars), to: n + 6 });
+  }
+
+  const last = candles[candles.length - 1];
+  const prev = candles.length > 1 ? candles[candles.length - 2] : last;
+  ctx.lastBar = last;
+  symbolEl.textContent = data.bot.name + ' · ' + data.symbol + ' · ' + data.tf;
+  priceEl.textContent = chartPrice(last.close);
+  priceEl.className = 'cx-price ' + (last.close >= prev.close ? 'pos' : 'neg');
+  ctx.els.ohlcEl.textContent = 'O ' + chartPrice(last.open) + '  H ' + chartPrice(last.high) + '  L ' + chartPrice(last.low) + '  C ' + chartPrice(last.close);
+
+  // Markers: entries as arrows, exits as circles with the result.
+  const markers = [];
+  const firstTime = candles[0].time;
+  const addMarker = (m) => { if (m.time >= firstTime) markers.push(m); };
+  for (const t of data.trades) {
+    const color = t.net >= 0 ? '#3dff8a' : '#ff4d6a';
+    if (t.openTime != null) {
+      addMarker({
+        time: shiftTime(t.openTime),
+        position: t.side === 'sell' ? 'aboveBar' : 'belowBar',
+        shape: t.side === 'sell' ? 'arrowDown' : 'arrowUp',
+        color: t.side === 'sell' ? '#ff4d6a' : '#3dff8a',
+        text: t.side === 'sell' ? 'SELL' : 'BUY',
+      });
+    }
+    addMarker({
+      time: shiftTime(t.closeTime),
+      position: t.side === 'sell' ? 'belowBar' : 'aboveBar',
+      shape: 'circle',
+      color,
+      text: money(t.net, state.currency, true),
+    });
+  }
+  for (const p of data.positions) {
+    if (p.openTime == null) continue;
+    addMarker({
+      time: shiftTime(p.openTime),
+      position: p.side === 'sell' ? 'aboveBar' : 'belowBar',
+      shape: p.side === 'sell' ? 'arrowDown' : 'arrowUp',
+      color: '#ffb020',
+      text: (p.side === 'sell' ? 'SELL' : 'BUY') + ' open',
+    });
+  }
+  markers.sort((a, b) => a.time - b.time);
+  ctx.candle.setMarkers(markers);
+
+  // Open positions: entry and stop-loss lines.
+  for (const line of ctx.lines) ctx.candle.removePriceLine(line);
+  ctx.lines = [];
+  for (const p of data.positions) {
+    const tag = p.side === 'sell' ? 'SELL' : 'BUY';
+    ctx.lines.push(ctx.candle.createPriceLine({ price: p.entry, color: '#ffb020', lineWidth: 1, lineStyle: 0, axisLabelVisible: true, title: tag + ' entry' }));
+    if (p.sl != null) ctx.lines.push(ctx.candle.createPriceLine({ price: p.sl, color: '#ff4d6a', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'Stop' }));
+    if (p.tp != null) ctx.lines.push(ctx.candle.createPriceLine({ price: p.tp, color: '#3dff8a', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'Target' }));
+  }
+
+  // A thin line from entry price to exit price for each closed trade.
+  const sig = data.trades.map((t) => t.id + ':' + t.net).join('|') + '#' + key;
+  if (sig !== ctx.tradeSig) {
+    for (const s of ctx.tradeLines) ctx.main.removeSeries(s);
+    ctx.tradeLines = [];
+    ctx.tradeSig = sig;
+    for (const t of data.trades.slice(-40)) {
+      if (t.openTime == null || t.openPrice == null || t.closePrice == null || t.openTime === t.closeTime) continue;
+      const s = ctx.main.addLineSeries({ color: t.net >= 0 ? '#3dff8a' : '#ff4d6a', lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+      s.setData([{ time: shiftTime(t.openTime), value: t.openPrice }, { time: shiftTime(t.closeTime), value: t.closePrice }]);
+      ctx.tradeLines.push(s);
+    }
+  }
+
+  const bits = [];
+  bits.push(data.trades.length + ' closed trade' + (data.trades.length === 1 ? '' : 's') + ' on screen');
+  bits.push(data.positions.length ? data.positions.length + ' open' : 'no open trade');
+  bits.push('prices from Deriv, refreshed every few seconds');
+  foot.textContent = bits.join(' · ');
+}
+
 function route() {
   if (!state.user) return;
   const hash = location.hash || '#/';
+  if (!hash.startsWith('#/charts')) destroyChart();
+  if (hash.startsWith('#/charts')) {
+    showView('charts');
+    renderCharts().catch((error) => views.charts.append(el('p', 'form-error', error.message)));
+    return;
+  }
   if (hash.startsWith('#/bots')) {
     showView('bots');
     loadBots().catch((error) => views.bots.append(el('p', 'form-error', error.message)));

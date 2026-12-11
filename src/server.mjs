@@ -33,12 +33,14 @@ import {
 import { answerQuestion, chatConfigured, DISABLED_NOTICE } from './chat.mjs';
 import { startDerivBot } from './deriv/bot.mjs';
 import { startKeepAlive } from './keep-alive.mjs';
+import { chartPayload, createCandleSource } from './chart.mjs';
 import { buildReport, formatDuration, formatJhb, jhbDate } from './stats.mjs';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const publicDir = path.join(rootDir, 'public');
 const eaPath = path.join(rootDir, 'ea', 'Crash 600 V2.00 Web.mq5');
 const OFFLINE_MS = 120_000;
+const candleSource = createCandleSource();
 const SESSION_MS = 14 * 24 * 60 * 60 * 1000;
 
 const DUMMY_HASH = hashPassword('not-the-owner-password');
@@ -624,7 +626,8 @@ function servePublic(res, pathname) {
     sendText(res, 200, html, TYPES['.html']);
     return;
   }
-  sendText(res, 200, body, TYPES[ext] || 'application/octet-stream');
+  const extra = pathname.startsWith('/vendor/') ? { 'cache-control': 'public, max-age=86400' } : {};
+  sendText(res, 200, body, TYPES[ext] || 'application/octet-stream', extra);
 }
 
 async function handle(req, res) {
@@ -789,6 +792,29 @@ async function handle(req, res) {
       return;
     }
     sendJson(res, 200, await dashboardPayload(bot));
+    return;
+  }
+
+  if (method === 'GET' && pathname === '/api/chart') {
+    if (!await requireUser(req, res)) return;
+    const bot = await requestedBot(url);
+    if (!bot) {
+      sendJson(res, 404, { error: 'That bot was not found.' });
+      return;
+    }
+    try {
+      const payload = await chartPayload({
+        bot,
+        tf: url.searchParams.get('tf'),
+        source: candleSource,
+        trades: await listTrades(bot.id),
+        heartbeat: await getHeartbeat(bot.id),
+        offlineMs: OFFLINE_MS,
+      });
+      sendJson(res, 200, payload);
+    } catch (error) {
+      sendJson(res, 502, { error: 'The price feed is not answering right now. It will retry.' });
+    }
     return;
   }
 
