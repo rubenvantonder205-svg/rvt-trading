@@ -25,6 +25,7 @@ export function startDerivBot(options = {}) {
   const appId = options.appId ?? process.env.DERIV_APP_ID ?? '';
   const allowLive = options.allowLive ?? envFlag('DERIV_ALLOW_LIVE', false);
   const accountId = options.accountId ?? process.env.DERIV_ACCOUNT_ID ?? '';
+  const manualAllowBuy = options.manualAllowBuy ?? envFlag('DERIV_MANUAL_ALLOW_BUY', false);
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const WebSocketImpl = options.WebSocketImpl ?? globalThis.WebSocket;
   const now = options.now ?? (() => new Date());
@@ -43,6 +44,8 @@ export function startDerivBot(options = {}) {
   let heartbeatTimer = null;
   let pingTimer = null;
   let reconnectTimer = null;
+  // True only while the open socket was checked as the demo socket.
+  let socketDemo = false;
   let lastPersist = 0;
   let startResolve = () => {};
   let startReject = () => {};
@@ -171,6 +174,7 @@ export function startDerivBot(options = {}) {
     if (stopped) return;
     const gen = generation + 1;
     generation = gen;
+    socketDemo = false;
     let account;
     let otpUrl;
     try {
@@ -200,6 +204,7 @@ export function startDerivBot(options = {}) {
         return;
       }
       otpUrl = otpBody.data.url;
+      socketDemo = checked.virtual === true && picked.virtual === true;
       session.setAccount({
         currency: account.currency || 'USD',
         login: account.account_id,
@@ -229,6 +234,7 @@ export function startDerivBot(options = {}) {
     const fail = (error) => {
       if (dropped || gen !== generation || stopped) return;
       dropped = true;
+      socketDemo = false;
       log(`deriv bot: connection dropped (${redactSecrets(error?.message || 'closed', secrets)})`);
       scheduleReconnect();
     };
@@ -316,8 +322,62 @@ export function startDerivBot(options = {}) {
     startReject(error);
   });
 
+  function manualGate() {
+    if (stopped || !session) return 'The Deriv bot is not running.';
+    if (!enabled || !token || !appId) return 'The Deriv bot is not switched on.';
+    if (allowLive) return 'Manual trading is disabled because live trading is allowed on this server.';
+    if (!socket || socket.readyState !== 1) return 'Not connected to Deriv right now.';
+    if (!socketDemo || !session.isDemo()) return 'Manual trading only works on the Deriv demo account.';
+    return null;
+  }
+
+  function manualStatus() {
+    const blocked = manualGate();
+    if (blocked) return { available: false, reason: blocked, allowBuy: manualAllowBuy, open: 0 };
+    const ready = session.manualReady(manualAllowBuy);
+    return {
+      available: ready.ok,
+      reason: ready.ok ? null : ready.reason,
+      allowBuy: manualAllowBuy,
+      open: session.manualOpenCount(),
+    };
+  }
+
+  async function manualOpen(side) {
+    const blocked = manualGate();
+    if (blocked) return { ok: false, status: 503, error: blocked };
+    const queued = session.requestManualOpen(side, { allowBuy: manualAllowBuy });
+    if (!queued.ok) return { ok: false, status: 409, error: queued.error };
+    flush(generation);
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      const outcome = session.manualOutcome(queued.ticket);
+      if (outcome && outcome.status !== 'pending') {
+        await persist(true).catch(() => {});
+        return outcome.status === 'opened'
+          ? { ok: true, status: 200, message: outcome.message, contractId: outcome.contractId ?? null }
+          : { ok: false, status: 409, error: outcome.message };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return { ok: false, status: 504, error: 'Deriv did not answer in time. Check the open trades list before trying again.' };
+  }
+
+  async function manualClose(target) {
+    const blocked = manualGate();
+    if (blocked) return { ok: false, status: 503, error: blocked };
+    const result = session.requestManualClose(target);
+    if (!result.ok) return { ok: false, status: 404, error: result.error };
+    flush(generation);
+    await persist(true).catch(() => {});
+    return { ok: true, status: 200, closing: result.closing };
+  }
+
   return {
     started,
+    manualStatus,
+    manualOpen,
+    manualClose,
     stop() {
       stopped = true;
       generation += 1;

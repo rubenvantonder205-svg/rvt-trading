@@ -511,3 +511,65 @@ tr.today td { background: #08140e; }
   .cx-main { height: 480px; }
   .cx-stoch { height: 130px; }
 }
+
+/* Refresh button */
+.cx-tools .cx-pills { align-items: center; }
+.cx-refresh {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: #0a0a0a; border: 1px solid #2a2a2a; color: var(--text);
+  border-radius: 999px; padding: 6px 12px; font-weight: 600; font-size: 13px; margin-left: 4px;
+}
+.cx-refresh svg { width: 16px; height: 16px; }
+.cx-refresh:hover:not(:disabled) { border-color: #145c38; color: var(--green); }
+.cx-refresh:disabled { opacity: 0.7; cursor: progress; }
+.cx-refresh.spinning svg { animation: cx-spin 0.8s linear infinite; }
+@keyframes cx-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .cx-refresh.spinning svg { animation: none; } }
+@media (max-width: 420px) { .cx-refresh span { display: none; } .cx-refresh { padding: 6px 9px; } }
+
+/* Account panel */
+.cx-acct { display: grid; gap: 12px; padding: 14px; }
+.cx-acct h2 { margin: 0; font-size: 18px; }
+.cx-acct h3 { margin: 4px 0 0; font-size: 15px; }
+.cx-acct-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; }
+.cx-live { font-size: 12px; font-weight: 700; border-radius: 999px; padding: 4px 10px; border: 1px solid #2a2a2a; }
+.cx-live.online { color: var(--green); background: var(--green-dim); border-color: #145c38; }
+.cx-live.offline { color: var(--amber); background: var(--amber-dim); border-color: #5c3d0e; }
+.cx-metrics { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.cx-metric { background: rgba(0, 0, 0, 0.45); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; min-width: 0; }
+.cx-metric b { display: block; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 17px; margin-top: 2px; overflow-wrap: anywhere; }
+.cx-acct-note { margin: 0; }
+.cx-trade { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: rgba(0, 0, 0, 0.35); }
+.cx-trade-head { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
+.cx-trade-head .k { display: inline; }
+.cx-trade-btns { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.cx-trade-btns button { padding: 12px 8px; border-radius: 12px; font-weight: 700; border: 1px solid transparent; }
+.cx-sell { background: var(--red); color: #1c0409; }
+.cx-buy { background: var(--green); color: #04140c; }
+.cx-trade-btns button:disabled { opacity: 0.35; cursor: not-allowed; }
+.cx-trade-note { margin: 0; }
+.cx-trade-msg { margin: 0; font-size: 14px; }
+.cx-trade-msg.ok { color: var(--green); }
+.cx-trade-msg.bad { color: var(--red); }
+.cx-acct.busy .cx-trade-btns { opacity: 0.8; }
+.cx-positions { display: grid; gap: 10px; }
+.cx-pos { border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 10px; background: rgba(0, 0, 0, 0.35); }
+.cx-pos-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.cx-pos-id { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.cx-pos-pnl { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 18px; }
+.cx-badge { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; color: var(--amber); border: 1px solid #5c3d0e; background: var(--amber-dim); border-radius: 999px; padding: 2px 8px; }
+.cx-pos-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 12px; }
+.cx-pos-cell b { display: block; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 14px; }
+.cx-pos .side { font-weight: 700; font-size: 12px; padding: 3px 9px; border-radius: 999px; }
+.cx-pos .side.sell { color: var(--red); background: var(--red-dim); }
+.cx-pos .side.buy { color: var(--green); background: var(--green-dim); }
+.cx-close { width: 100%; padding: 10px; border-radius: 10px; }
+.cx-empty-row { margin: 0; }
+@media (min-width: 800px) {
+  .cx-metrics { grid-template-columns: repeat(6, 1fr); }
+  .cx-metric b { font-size: 15px; }
+  .cx-pos { grid-template-columns: 1fr; }
+  .cx-pos-grid { grid-template-columns: repeat(5, 1fr); }
+  .cx-close { width: auto; justify-self: end; padding: 8px 22px; }
+}
+.cx-metric:last-child b { white-space: pre-line; font-size: 14px; }
