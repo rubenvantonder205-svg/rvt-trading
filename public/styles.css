@@ -573,3 +573,34 @@ tr.today td { background: #08140e; }
   .cx-close { width: auto; justify-self: end; padding: 8px 22px; }
 }
 .cx-metric:last-child b { white-space: pre-line; font-size: 14px; }
+
+/* GB-8: all-bots account cards and open trades on the dashboard */
+.ov-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 22px 0 10px; }
+.ov-head h2 { margin: 0; }
+.ov-bots { display: grid; grid-template-columns: 1fr; gap: 10px; }
+.ov-bot { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px; display: grid; gap: 8px; min-width: 0; }
+.ov-bot.dim { opacity: 0.8; }
+.ov-bot .note { margin: 0; }
+.ov-bot-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ov-bot-top strong { font-size: 16px; }
+.ov-status { font-size: 12px; border-radius: 999px; padding: 2px 9px; border: 1px solid var(--line); }
+.ov-status.on { color: var(--green); border-color: #145c38; }
+.ov-status.off { color: var(--muted); }
+.ov-metrics { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.ov-metric { background: rgba(0, 0, 0, 0.45); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; min-width: 0; }
+.ov-metric b { display: block; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 16px; margin-top: 2px; overflow-wrap: anywhere; }
+.ov-table td, .ov-table th { white-space: nowrap; }
+.pips-head { cursor: help; }
+.pips-info { display: inline-block; width: 15px; height: 15px; line-height: 15px; text-align: center; border-radius: 50%; border: 1px solid var(--muted); color: var(--muted); font-size: 10px; vertical-align: middle; }
+@media (min-width: 800px) {
+  .ov-bots { grid-template-columns: repeat(3, 1fr); }
+  .ov-metrics { grid-template-columns: repeat(2, 1fr); }
+}
+.ov-cards { display: none; }
+.ov-table th, .ov-table td { padding: 10px 6px; font-size: 13px; }
+@media (min-width: 800px) { .ov-table { min-width: 0; } }
+@media (max-width: 799px) {
+  .ov-wide { display: none; }
+  .ov-cards { display: grid; gap: 10px; }
+  .ov-tcard { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; display: grid; gap: 6px; }
+}

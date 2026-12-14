@@ -34,6 +34,8 @@ import { answerQuestion, chatConfigured, DISABLED_NOTICE } from './chat.mjs';
 import { startDerivBot } from './deriv/bot.mjs';
 import { startKeepAlive } from './keep-alive.mjs';
 import { chartPayload, createCandleSource } from './chart.mjs';
+import { overviewPayload } from './overview.mjs';
+import { pipsCaught } from './pips.mjs';
 import { buildReport, formatDuration, formatJhb, jhbDate } from './stats.mjs';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -326,6 +328,7 @@ function presentTrade(row, names) {
     day: row.close_time ? jhbDate(row.close_time) : '',
     openPrice: row.open_price,
     closePrice: row.close_price,
+    pips: pipsCaught(row.side, row.open_price, row.close_price),
     profit: row.net,
     durationSec: row.duration_sec,
     durationLabel: formatDuration(row.duration_sec) || 'Not reported',
@@ -862,6 +865,22 @@ async function handle(req, res) {
     }
     if (result.ok) sendJson(res, 200, { ok: true, message: result.message || null, closing: result.closing ?? null, contractId: result.contractId ?? null });
     else sendJson(res, result.status || 409, { ok: false, error: result.error });
+    return;
+  }
+
+  if (method === 'GET' && pathname === '/api/overview') {
+    if (!await requireUser(req, res)) return;
+    const bots = await listBots();
+    const heartbeats = new Map();
+    for (const bot of bots) heartbeats.set(bot.id, await getHeartbeat(bot.id));
+    sendJson(res, 200, await overviewPayload({
+      bots,
+      heartbeats,
+      trades: await listTrades('all'),
+      source: candleSource,
+      fresh: url.searchParams.get('fresh') === '1',
+      offlineMs: OFFLINE_MS,
+    }));
     return;
   }
 

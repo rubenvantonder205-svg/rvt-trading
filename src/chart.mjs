@@ -4,6 +4,7 @@
 // Nothing here places or changes a trade.
 
 import { ema, stochasticK } from './deriv/indicators.mjs';
+import { pipsCaught } from './pips.mjs';
 
 export const PUBLIC_WS = 'wss://api.derivws.com/trading/v1/options/ws/public';
 
@@ -244,7 +245,7 @@ export function buildAccount({ bot, heartbeat, now, offlineMs, granularity, mark
     ...p,
     current: p.current ?? marketPrice ?? null,
     profit: round2(p.profit),
-  }));
+  })).map((p) => ({ ...p, pips: pipsCaught(p.side, p.entry, p.current) }));
   const floating = round2(positions.reduce((sum, p) => sum + p.profit, 0));
   const dailyPnl = finite(body.daily_pnl);
   const manualFloating = finite(body.manual_floating) ?? 0;
