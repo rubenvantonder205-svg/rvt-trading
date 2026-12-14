@@ -14,6 +14,7 @@ import {
   stopForQuote,
   tickRequest,
 } from './market.mjs';
+import { SCALP_PROFILE } from './profiles.mjs';
 import {
   applySpikeTick,
   assessDay,
@@ -37,8 +38,17 @@ function finite(value) {
   return Number.isFinite(n) ? n : null;
 }
 
-export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolName = 'Crash 600 Index' } = {}) {
-  const book = createBook();
+export function createSession({
+  cfg = DEFAULTS,
+  now = () => new Date(),
+  symbolName = 'Crash 600 Index',
+  profile = SCALP_PROFILE,
+  claims = null,
+} = {}) {
+  const book = createBook(profile.tickGranularities);
+  const entryG = () => GRANULARITY[profile.entry];
+  const exitG = () => GRANULARITY[profile.exit];
+  const stopG = () => GRANULARITY[profile.stop];
   const outbox = [];
   let req = 1;
   let tradingEnabled = true;
@@ -127,6 +137,7 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
     if (spike.contractId !== contractId) {
       spike = { ...emptySpike(cfg.spikeTickLookback), lastPrice: quote || 0, contractId };
     }
+    if (claims) claims.claim(profile.botId, contractId);
     pendingBuy = null;
     buyAmbiguous = false;
     correctionUsed = false;
@@ -167,8 +178,9 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
       net: profit,
       durationSec: Math.max(0, Math.round((closeMs - position.openedAt) / 1000)),
       exitReason: String(reason || 'expert').slice(0, 80),
-      comment: 'Crash 600 V2 (Deriv)',
+      comment: profile.comment,
     };
+    if (claims) claims.release(position.contractId);
     if (!daily.closed.some((row) => row.contractId === position.contractId)) {
       daily.closed.push({ contractId: position.contractId, net: profit, at: closeMs });
     }
@@ -209,8 +221,8 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
     }
     if (daily.stopped) return;
 
-    const m5 = closed(GRANULARITY.M5);
-    const stoch = lastStoch(m5);
+    const exitBars = closed(exitG());
+    const stoch = lastStoch(exitBars);
     if (quote != null) {
       const spiked = applySpikeTick({
         spike,
@@ -228,7 +240,7 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
         return;
       }
     }
-    if (maxHoldExit(position.openedAt, nowMs(), cfg)) {
+    if (profile.timeExit && maxHoldExit(position.openedAt, nowMs(), cfg)) {
       requestClose('max hold');
       return;
     }
@@ -252,12 +264,12 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
   }
 
   function bucketOpenMs() {
-    const bucket = Math.floor(nowSec() / GRANULARITY.M5) * GRANULARITY.M5;
+    const bucket = Math.floor(nowSec() / exitG()) * exitG();
     return bucket * 1000;
   }
 
   function onBarAdvance() {
-    const forming = Math.floor(nowSec() / GRANULARITY.M5) * GRANULARITY.M5;
+    const forming = Math.floor(nowSec() / entryG()) * entryG();
     let isNew = false;
     if (!stochArmed) {
       stochArmed = true;
@@ -269,9 +281,9 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
     }
     if (position) manage(isNew);
     if (!portfolioSeen || !symbol || !terms || quote == null) return;
-    const m5 = closed(GRANULARITY.M5);
-    if (m5.length < 2) return;
-    const closedEpoch = m5[m5.length - 1].epoch;
+    const entryBars = closed(entryG());
+    if (entryBars.length < 2) return;
+    const closedEpoch = entryBars[entryBars.length - 1].epoch;
     if (!entryArmed) {
       entryArmed = true;
       lastEntryEpoch = closedEpoch;
@@ -292,10 +304,17 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
     if (loggedBarsEpoch === closedEpoch) return;
     loggedBarsEpoch = closedEpoch;
     const tail = (g) => closed(g).slice(-3).map((bar) => bar.epoch).join(',');
-    const aligned = [GRANULARITY.M5, GRANULARITY.H1, GRANULARITY.H4]
-      .every((g) => closed(g).every((bar) => bar.epoch % g === 0));
-    console.log('deriv bot: bars m5=[' + tail(GRANULARITY.M5) + '] h1=[' + tail(GRANULARITY.H1)
-      + '] h4=[' + tail(GRANULARITY.H4) + '] aligned=' + (aligned ? 'yes' : 'no'));
+    if (profile.key === 'scalp') {
+      const aligned = [GRANULARITY.M5, GRANULARITY.H1, GRANULARITY.H4]
+        .every((g) => closed(g).every((bar) => bar.epoch % g === 0));
+      console.log('deriv bot: bars m5=[' + tail(GRANULARITY.M5) + '] h1=[' + tail(GRANULARITY.H1)
+        + '] h4=[' + tail(GRANULARITY.H4) + '] aligned=' + (aligned ? 'yes' : 'no'));
+      return;
+    }
+    const names = [profile.entry, ...profile.trends];
+    const aligned = names.every((name) => closed(GRANULARITY[name]).every((bar) => bar.epoch % GRANULARITY[name] === 0));
+    const parts = names.map((name) => name.toLowerCase() + '=[' + tail(GRANULARITY[name]) + ']').join(' ');
+    console.log(profile.logLabel + ': bars ' + parts + ' aligned=' + (aligned ? 'yes' : 'no'));
   }
 
   // Log only when the M5 stochastic sell signal is present but no trade opens,
@@ -305,15 +324,15 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
   let lastRejectLog = '';
   function logRejected(reason) {
     if (kind !== 'crash') return;
-    const m5 = closed(GRANULARITY.M5);
-    if (m5.length < 2 || !stochEntry(m5, -1, cfg)) return;
-    const key = m5[m5.length - 1].epoch + ':' + reason;
+    const entryBars = closed(entryG());
+    if (entryBars.length < 2 || !stochEntry(entryBars, -1, cfg)) return;
+    const key = entryBars[entryBars.length - 1].epoch + ':' + reason;
     if (key === lastRejectLog) return;
     lastRejectLog = key;
-    console.log('deriv bot: sell signal rejected (' + reason + ') bar ' + m5[m5.length - 1].epoch);
+    console.log(profile.logLabel + ': sell signal rejected (' + reason + ') bar ' + entryBars[entryBars.length - 1].epoch);
     // Keep the last 20 for the website. They ride along with the state and
     // heartbeat the bot already saves, so this adds no database writes.
-    rejections.push({ at: new Date(nowMs()).toISOString(), reason: String(reason).slice(0, 80), bar: m5[m5.length - 1].epoch });
+    rejections.push({ at: new Date(nowMs()).toISOString(), reason: String(reason).slice(0, 80), bar: entryBars[entryBars.length - 1].epoch });
     if (rejections.length > REJECTION_KEEP) rejections.splice(0, rejections.length - REJECTION_KEEP);
   }
 
@@ -333,11 +352,12 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
       return;
     }
     if (daily.stopped) { logRejected('day stopped'); return; }
+    const entryBars = closed(entryG());
+    const trendBars = profile.trends.map((name) => closed(GRANULARITY[name]));
     const decision = entryDecision({
       kind,
-      h1: closed(GRANULARITY.H1),
-      h4: closed(GRANULARITY.H4),
-      m5: closed(GRANULARITY.M5),
+      entry: entryBars,
+      trends: trendBars,
       hasPosition: false,
       tradingEnabled,
       dayStopped: daily.stopped,
@@ -346,8 +366,8 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
     });
     if (!decision.enter) { logRejected(decision.reason); return; }
     if (decision.contractType !== 'MULTDOWN' || contractTypeFor(kind, 'sell') !== 'MULTDOWN') { logRejected('direction blocked'); return; }
-    const m5 = closed(GRANULARITY.M5);
-    if (m5.length < MIN_BARS || closed(GRANULARITY.H1).length < MIN_BARS || closed(GRANULARITY.H4).length < MIN_BARS) { logRejected('not enough bars'); return; }
+    const needed = [profile.entry, ...profile.trends];
+    if (needed.some((name) => closed(GRANULARITY[name]).length < (profile.minBars || MIN_BARS))) { logRejected('not enough bars'); return; }
     const stake = chooseStake(terms, null);
     if (!(stake > 0)) {
       notice = 'Crash 600 has no minimum stake yet, so no trade was opened.';
@@ -357,7 +377,7 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
     const planned = stopForQuote({
       side: 'sell',
       entry: quote,
-      candles: m5,
+      candles: closed(stopG()),
       stake,
       multiplier: terms.multiplier,
       limits,
@@ -392,9 +412,7 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
 
   function subscribeMarket() {
     if (!symbol) return;
-    send(candleHistoryRequest(symbol.code, GRANULARITY.M5));
-    send(candleHistoryRequest(symbol.code, GRANULARITY.H1));
-    send(candleHistoryRequest(symbol.code, GRANULARITY.H4));
+    for (const name of profile.granularities) send(candleHistoryRequest(symbol.code, GRANULARITY[name]));
     send(tickRequest(symbol.code));
     send({ balance: 1, subscribe: 1 });
     send({ portfolio: 1 });
@@ -443,7 +461,7 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
     const planned = stopForQuote({
       side: 'sell',
       entry: spot,
-      candles: closed(GRANULARITY.M5),
+      candles: closed(stopG()),
       stake,
       multiplier: terms.multiplier,
       limits: stopLimits,
@@ -579,6 +597,7 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
       && symbol
       && row.underlying_symbol === symbol.code
       && !manual.has(Number(row.contract_id))
+      && !(claims && claims.foreign(profile.botId, row.contract_id))
     ));
     if (position) {
       if (openSub !== position.contractId) {
@@ -636,6 +655,7 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
       return;
     }
     if (code === 'ContractNotFound' && position) {
+      if (claims) claims.release(position.contractId);
       position = null;
       pendingSell = null;
       spike = emptySpike(cfg.spikeTickLookback);
@@ -1003,7 +1023,10 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
     restore(saved) {
       if (!saved || typeof saved !== 'object') return;
       if (saved.daily) daily = saved.daily;
-      if (saved.position) position = saved.position;
+      if (saved.position) {
+        position = saved.position;
+        if (claims) claims.claim(profile.botId, saved.position.contractId);
+      }
       if (saved.spike) spike = saved.spike;
       if (Array.isArray(saved.manual)) {
         for (const row of saved.manual) {
@@ -1199,8 +1222,8 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
         virtual,
         position,
         heartbeat: {
-          ea: 'Crash 600 V2 (Deriv)',
-          bot_id: 'crash600-deriv',
+          ea: profile.ea,
+          bot_id: profile.botId,
           source: 'deriv',
           balance,
           equity,

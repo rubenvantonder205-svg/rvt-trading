@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="v2deriv long trader">
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f1dc8f"/>
+      <stop offset="0.48" stop-color="#d4af37"/>
+      <stop offset="1" stop-color="#8c6b12"/>
+    </linearGradient>
+  </defs>
+  <circle cx="64" cy="64" r="62" fill="#070605" stroke="url(#gold)" stroke-width="3"/>
+  <circle cx="64" cy="64" r="54" fill="none" stroke="#d4af37" stroke-width="0.7" opacity="0.75"/>
+  <path d="M64 24 L94 36 V60 C94 82 64 98 64 98 C64 98 34 82 34 60 V36 Z" fill="#0c0b08" stroke="url(#gold)" stroke-width="2"/>
+  <path d="M64 32 L86 41 V59 C86 76 64 88 64 88 C64 88 42 76 42 59 V41 Z" fill="none" stroke="#d4af37" stroke-width="0.6" opacity="0.7"/>
+  <path d="M46 60 H78" stroke="#f1dc8f" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M70 52 L84 60 L70 68" fill="none" stroke="#f1dc8f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M64 44 V52" stroke="#d4af37" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+  <text x="64" y="80" text-anchor="middle" fill="#d4af37" font-family="Georgia, 'Times New Roman', serif" font-size="8" letter-spacing="2.4">LONG</text>
+</svg>

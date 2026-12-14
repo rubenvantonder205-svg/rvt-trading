@@ -9,6 +9,7 @@ const LAST_TRADES = 10;
 const FOLLOWUP_BUDGET_MS = 8000;
 const FOLLOWUP_PARALLEL = 3;
 export const DERIV_BOT_ID = 'crash600-deriv';
+export const DERIV_LONG_BOT_ID = 'crash600-deriv-long';
 
 function finite(value) {
   if (value == null || value === '') return null;
@@ -58,8 +59,9 @@ export async function insightsPayload({ bots, botId, trades, heartbeats, followu
     ? await limited(recent, (row) => followups.get(row), FOLLOWUP_PARALLEL, FOLLOWUP_BUDGET_MS)
     : recent.map(() => ({ status: 'no_feed', verdict: 'unknown', label: '—' }));
 
-  const deriv = heartbeats.get(DERIV_BOT_ID) || null;
-  const showDeriv = all || botId === DERIV_BOT_ID;
+  const derivFocus = botId === DERIV_LONG_BOT_ID ? DERIV_LONG_BOT_ID : DERIV_BOT_ID;
+  const deriv = heartbeats.get(all ? DERIV_BOT_ID : derivFocus) || null;
+  const showDeriv = all || botId === DERIV_BOT_ID || botId === DERIV_LONG_BOT_ID;
   const rejectionRows = showDeriv && Array.isArray(deriv?.body?.rejections) ? deriv.body.rejections : [];
 
   return {
@@ -94,7 +96,7 @@ export async function insightsPayload({ bots, botId, trades, heartbeats, followu
     }),
     breakdown: breakdownByReason(rows),
     deriv: showDeriv ? {
-      botName: names.get(DERIV_BOT_ID) || 'Deriv bot',
+      botName: names.get(all ? DERIV_BOT_ID : derivFocus) || 'Deriv bot',
       online: Boolean(deriv),
       notice: deriv?.body?.notice || null,
       error: deriv?.body?.error || null,
@@ -103,7 +105,7 @@ export async function insightsPayload({ bots, botId, trades, heartbeats, followu
         at: r.at,
         atLabel: formatJhb(r.at),
         reason: r.reason,
-        text: rejectionText(r.reason),
+        text: rejectionText(r.reason, all ? DERIV_BOT_ID : derivFocus),
       })),
     } : null,
   };

@@ -56,16 +56,47 @@ function el(tag, className, text) {
   return node;
 }
 
-const DERIV_BADGE = '/brand/deriv-bot-badge.webp';
-// The Deriv bot's badge. Other bots have none.
-function botBadge(id, size = '') {
-  if (id !== 'crash600-deriv') return null;
-  const img = el('img', 'bot-badge' + (size ? ' ' + size : ''));
-  img.src = DERIV_BADGE;
-  img.alt = 'Crash 600 Deriv bot badge';
+const BOT_LOGOS = {
+  'crash600-deriv': { src: '/brand/deriv-bot-badge.webp', alt: 'v2deriv scalper' },
+  'crash600-deriv-long': { src: '/brand/long-trader-crest.svg', alt: 'v2deriv long trader' },
+};
+
+function botLogo(id) {
+  return BOT_LOGOS[id] || null;
+}
+
+function logoImg(id, className) {
+  const logo = botLogo(id);
+  if (!logo) return null;
+  const img = el('img', className || 'bot-badge');
+  img.src = logo.src;
+  img.alt = logo.alt;
   img.loading = 'lazy';
   img.decoding = 'async';
   return img;
+}
+
+// The Deriv bots' crests. Other bots have none.
+function botBadge(id, size = '') {
+  return logoImg(id, 'bot-badge' + (size ? ' ' + size : ''));
+}
+
+function statusDot(kind) {
+  return el('span', 'status-dot ' + (kind || 'offline'));
+}
+
+// Logo in place of the check mark, with a small dot for on / off / offline.
+function statusMark(id, kind, slot) {
+  const logo = logoImg(id, 'bot-logo');
+  if (!logo) {
+    const node = el('div', slot || 'bot-mark');
+    node.innerHTML = ICONS[kind === 'on' ? 'check' : kind === 'off' ? 'cross' : 'offline'];
+    return node;
+  }
+  const node = el('div', (slot || 'bot-mark') + ' has-logo');
+  logo.alt = '';
+  node.append(logo, statusDot(kind));
+  return node;
 }
 
 function withBadge(node, id, size) {
@@ -111,8 +142,12 @@ function ago(sec) {
   return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
 }
 
+function isDerivId(id) {
+  return id === 'crash600-deriv' || id === 'crash600-deriv-long';
+}
+
 function isDeriv(dash) {
-  return dash?.source === 'deriv' || dash?.bot?.id === 'crash600-deriv';
+  return dash?.source === 'deriv' || isDerivId(dash?.bot?.id);
 }
 
 function statusOf(dash) {
@@ -209,7 +244,18 @@ function paintChip(dash) {
   const status = statusOf(dash);
   const chip = document.getElementById('chip');
   chip.className = `chip ${status.kind}`;
-  chip.querySelector('.chip-mark').innerHTML = ICONS[status.kind === 'on' ? 'check' : status.kind === 'off' ? 'cross' : 'offline'];
+  const mark = chip.querySelector('.chip-mark');
+  const logoId = dash?.bot?.id;
+  mark.replaceChildren();
+  if (botLogo(logoId)) {
+    mark.classList.add('has-logo');
+    const img = logoImg(logoId, 'bot-logo');
+    img.alt = '';
+    mark.append(img, statusDot(status.kind));
+  } else {
+    mark.classList.remove('has-logo');
+    mark.innerHTML = ICONS[status.kind === 'on' ? 'check' : status.kind === 'off' ? 'cross' : 'offline'];
+  }
   chip.querySelector('.chip-text').textContent = status.chip;
   chip.setAttribute('aria-label', status.title);
   const current = document.getElementById('current-bot');
@@ -244,9 +290,7 @@ function renderDashboard() {
   renderBotSwitch(root);
   const status = statusOf(dash);
   const hero = el('section', `hero ${status.kind}`);
-  const glyph = el('div', 'glyph');
-  glyph.innerHTML = ICONS[status.kind === 'on' ? 'check' : status.kind === 'off' ? 'cross' : 'offline'];
-  hero.append(glyph, el('h2', '', status.title), el('p', '', status.sub));
+  hero.append(statusMark(dash.bot?.id, status.kind, 'glyph'), el('h2', '', status.title), el('p', '', status.sub));
   const bits = [];
   if (dash.symbol) bits.push(dash.symbol);
   if (dash.server) bits.push(dash.server);
@@ -417,6 +461,12 @@ function renderOverview(root) {
   const ov = state.overview;
   const head = sectionHead('All bots', refreshButton('Refresh dashboard'));
   root.append(head);
+  if (ov?.sharedAccount) {
+    const shared = el('p', 'note shared-account');
+    const s = ov.sharedAccount;
+    shared.textContent = s.note + ' Shared balance ' + money(s.balance, s.currency) + '. Shared equity ' + money(s.equity, s.currency) + '.';
+    root.append(shared);
+  }
   if (!ov) {
     if (state.overviewError) {
       const box = el('div', 'state-box bad');
@@ -457,6 +507,7 @@ function renderOverview(root) {
     const foot = [];
     if (a.margin && !a.margin.applies) foot.push('Margin: n/a. ' + (a.margin.note || ''));
     else if (a.margin?.note) foot.push('Margin: n/a. ' + a.margin.note);
+    if (a.shared) foot.push('Same Deriv demo account. The balance above is that one account.');
     if (a.hasHeartbeat) foot.push((a.online ? 'Updated ' : 'Last update ') + ago(a.ageSeconds));
     else foot.push('No update received yet');
     if (!a.online && a.hasHeartbeat) foot.push('numbers are the last it sent');
@@ -1343,7 +1394,7 @@ async function loadSettings() {
 }
 
 function botStatus(bot) {
-  const deriv = bot.source === 'deriv' || bot.id === 'crash600-deriv';
+  const deriv = bot.source === 'deriv' || isDerivId(bot.id);
   if (bot.statusError) return { kind: 'off', title: 'Bot error' };
   if (bot.idle) return { kind: 'offline', title: 'Deriv bot is not configured' };
   if (!bot.online) return { kind: 'offline', title: deriv ? 'Bot offline' : 'Bot offline - MT5 not connected' };
@@ -1356,36 +1407,151 @@ async function loadBots() {
   renderBots(data.bots || []);
 }
 
+async function loadBotStats(id) {
+  const next = await api('/api/bot-stats?bot=' + encodeURIComponent(id));
+  const key = JSON.stringify(next);
+  if (key === state.botStatsKey && views.bots.querySelector('.bot-stats')) return;
+  state.botStatsKey = key;
+  renderBotStats(next);
+}
+
+function renderBotStats(data) {
+  const root = views.bots;
+  clear(root);
+  state.currency = data.currency || state.currency;
+  const back = el('a', 'ghost stats-back', 'All bots');
+  back.href = '#/bots';
+  root.append(back);
+  const head = el('header', 'bot-stats-head');
+  head.append(statusMark(data.bot.id, data.online ? (data.bot.tradingEnabled ? 'on' : 'off') : 'offline', 'bot-mark'));
+  const titles = el('div', '');
+  titles.append(el('h1', 'bot-name', data.bot.name));
+  const statusText = !data.hasHeartbeat ? 'No data yet' : (data.online ? 'Live · ' + ago(data.ageSeconds) : 'Offline · last seen ' + ago(data.ageSeconds));
+  titles.append(el('p', 'note', `${data.bot.broker} · ${data.bot.symbol} · magic ${data.bot.magic}`));
+  titles.append(el('p', 'bot-status-line', statusText));
+  head.append(titles);
+  root.append(head);
+
+  const page = el('div', 'bot-stats');
+  const account = el('div', 'cards');
+  account.append(metric('Balance', money(data.balance, data.currency)));
+  account.append(metric('Equity', money(data.equity, data.currency)));
+  const marginValue = !data.margin || !data.margin.applies || data.margin.margin == null
+    ? 'n/a'
+    : money(data.margin.margin, data.currency);
+  const marginCard = metric('Margin', marginValue);
+  if (data.margin && !data.margin.applies) marginCard.title = data.margin.note || 'Deriv options have no margin.';
+  account.append(marginCard);
+  const freeValue = !data.margin || !data.margin.applies || data.margin.marginFree == null
+    ? 'n/a'
+    : money(data.margin.marginFree, data.currency);
+  account.append(metric('Free margin', freeValue));
+  page.append(account);
+  if (data.margin && !data.margin.applies) page.append(el('p', 'note', data.margin.note || 'Margin is n/a.'));
+
+  const s = data.stats || {};
+  const results = el('div', 'cards');
+  const win = metric('Win rate', percent(s.winRate));
+  results.append(win);
+  results.append(metric('Wins', s.wins == null ? '—' : String(s.wins)));
+  results.append(metric('Losses', s.losses == null ? '—' : String(s.losses)));
+  const netCard = metric('Net P&L', money(s.net, data.currency, true));
+  netCard.querySelector('strong').className = pnlClass(s.net);
+  results.append(netCard);
+  const pipsCard = metric('Pips', s.pips == null ? '—' : (s.pips > 0 ? '+' : '') + Number(s.pips).toLocaleString('en-US', { maximumFractionDigits: 2 }));
+  pipsCard.querySelector('strong').className = pnlClass(s.pips);
+  pipsCard.title = 'Pips caught on this bot’s closed trades. Sell gains when price falls.';
+  results.append(pipsCard);
+  page.append(results);
+  page.append(el('p', 'note', (s.trades || 0) + ' closed trade' + (s.trades === 1 ? '' : 's') + ' for this bot only.'));
+
+  page.append(el('h2', 'section-title', 'Open trades (' + (data.openTrades || []).length + ')'));
+  if (!data.openTrades?.length) page.append(el('p', 'empty', 'No open trades for this bot.'));
+  else page.append(tradeCards(data.openTrades.map((t) => ({ ...t, botName: data.bot.name, currency: data.currency })), 'open'));
+
+  page.append(el('h2', 'section-title', 'Last 10 trades'));
+  if (!data.trades?.length) page.append(el('p', 'empty', 'No closed trades for this bot yet.'));
+  else {
+    const list = el('div', 'trade-list');
+    for (const t of data.trades) {
+      const card = el('article', 'trade');
+      const top = el('div', 'trade-top');
+      top.append(el('strong', '', t.symbol || data.bot.symbol), el('span', `side ${t.side}`, t.side === 'sell' ? 'SELL' : 'BUY'));
+      card.append(top);
+      card.append(row('Closed', t.closeLabel || '—'));
+      card.append(row('Entry', price(t.openPrice)));
+      card.append(row('Exit', price(t.closePrice)));
+      const pipsLine = row('Pips', t.pips == null ? '—' : (t.pips > 0 ? '+' : '') + Number(t.pips).toLocaleString('en-US', { maximumFractionDigits: 3 }));
+      pipsLine.querySelector('b').className = pnlClass(t.pips);
+      card.append(pipsLine);
+      const pnl = row('Profit', money(t.net, data.currency, true));
+      pnl.querySelector('b').className = pnlClass(t.net);
+      card.append(pnl);
+      card.append(el('p', 'note', (t.exit && t.exit.label) || 'Closed'));
+      if (t.exit?.detail) card.append(el('p', 'note', t.exit.detail));
+      list.append(card);
+    }
+    page.append(list);
+  }
+
+  const actions = el('div', 'row');
+  const dashBtn = el('button', 'primary', 'Dashboard');
+  dashBtn.type = 'button';
+  dashBtn.addEventListener('click', () => { selectBot(data.bot.id); location.hash = '#/'; });
+  const chart = el('button', 'ghost', 'Chart');
+  chart.type = 'button';
+  chart.addEventListener('click', () => { selectBot(data.bot.id); location.hash = '#/charts'; });
+  actions.append(dashBtn, chart);
+  page.append(actions);
+  root.append(page);
+}
+
 function renderBots(bots) {
   const root = views.bots;
   clear(root);
   root.append(el('h1', '', 'Bots'));
-  root.append(el('p', 'note', 'Choose which bot to view. Each bot has its own on/off switch, live numbers, and trade history. The green tick only shows when that bot is on and connected.'));
+  root.append(el('p', 'note', 'Tap a bot to open its own stats. The coloured dot shows whether it is on, off, or offline. Each bot has its own on/off switch, live numbers, and trade history.'));
   const list = el('div', 'bot-list');
   for (const bot of bots) {
     const status = botStatus(bot);
     const card = el('article', `bot-card ${status.kind}${bot.id === state.botId ? ' viewing' : ''}`);
-    const mark = el('div', 'bot-mark');
-    mark.innerHTML = ICONS[status.kind === 'on' ? 'check' : status.kind === 'off' ? 'cross' : 'offline'];
+    card.tabIndex = 0;
+    card.setAttribute('role', 'link');
+    card.setAttribute('aria-label', bot.name + ', ' + status.title);
+    const openStats = () => { location.hash = '#/bots/' + encodeURIComponent(bot.id); };
+    card.addEventListener('click', (event) => {
+      if (event.target.closest('button, a')) return;
+      openStats();
+    });
+    card.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') openStats();
+    });
     const copy = el('div', 'bot-copy');
-    copy.append(withBadge(el('h2', 'bot-name', bot.name), bot.id, 'lg'));
+    const title = el('h2', 'bot-name', bot.name);
+    if (!botLogo(bot.id)) withBadge(title, bot.id, 'lg');
+    copy.append(title);
     copy.append(el('p', 'note', `${bot.broker} · ${bot.symbol}`));
     copy.append(el('p', 'meta', `Magic ${bot.magic} · id ${bot.id}`));
-    copy.append(el('p', '', status.title));
-    if (bot.id === state.botId) copy.append(el('p', 'note', 'Viewing this bot now.'));
-    const open = el('button', 'primary', bot.id === state.botId ? 'View dashboard' : 'View this bot');
+    copy.append(el('p', 'bot-status-line', status.title));
+    if (bot.id === state.botId) copy.append(el('p', 'note', 'Viewing this bot on the dashboard.'));
+    const open = el('button', 'primary', 'Stats');
     open.type = 'button';
-    open.addEventListener('click', () => {
-      selectBot(bot.id);
-      location.hash = '#/';
-    });
+    open.addEventListener('click', openStats);
     const chart = el('button', 'ghost', 'Chart');
     chart.type = 'button';
     chart.addEventListener('click', () => {
       selectBot(bot.id);
       location.hash = '#/charts';
     });
-    card.append(mark, copy, open, chart);
+    const dashBtn = el('button', 'ghost', 'Dashboard');
+    dashBtn.type = 'button';
+    dashBtn.addEventListener('click', () => {
+      selectBot(bot.id);
+      location.hash = '#/';
+    });
+    const actions = el('div', 'row');
+    actions.append(open, chart, dashBtn);
+    card.append(statusMark(bot.id, status.kind, 'bot-mark'), copy, actions);
     list.append(card);
   }
   root.append(list);
@@ -1444,6 +1610,8 @@ function startPolling() {
     if (document.hidden || !state.user) return;
     loadDashboard().catch(() => {});
     if (!views.dashboard.hidden) loadOverview().catch(() => {});
+    const statsHash = (location.hash || '').match(/^#\/bots\/([A-Za-z0-9_-]+)$/);
+    if (statsHash) loadBotStats(decodeURIComponent(statsHash[1])).catch(() => {});
     if (!views.insights.hidden) {
       const waiting = state.insights?.trades?.some((t) => t.followup?.status === 'pending');
       state.insightsTick = (state.insightsTick || 0) + 1;
@@ -2027,6 +2195,12 @@ function route() {
   if (hash.startsWith('#/charts')) {
     showView('charts');
     renderCharts().catch((error) => views.charts.append(el('p', 'form-error', error.message)));
+    return;
+  }
+  const statsId = hash.match(/^#\/bots\/([A-Za-z0-9_-]+)$/);
+  if (statsId) {
+    showView('bots');
+    loadBotStats(decodeURIComponent(statsId[1])).catch((error) => views.bots.append(el('p', 'form-error', error.message)));
     return;
   }
   if (hash.startsWith('#/bots')) {

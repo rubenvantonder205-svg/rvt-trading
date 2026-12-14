@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" fill="none">
+  <g id="corner" stroke="#d4af37" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M18 148 V36 H130" stroke-width="1.4"/>
+    <path d="M30 128 V48 H110" stroke-width="0.7" opacity="0.85"/>
+    <path d="M42 42 L78 78" stroke-width="0.8"/>
+    <path d="M42 58 V42 H58" stroke-width="0.8"/>
+    <circle cx="78" cy="78" r="5" stroke-width="0.9"/>
+    <path d="M78 62 V46 M78 94 V112 M62 78 H44 M94 78 H114" stroke-width="0.7"/>
+    <path d="M96 60 L114 42" stroke-width="0.6" opacity="0.7"/>
+    <path d="M60 96 L42 114" stroke-width="0.6" opacity="0.7"/>
+  </g>
+  <use href="#corner"/>
+  <use href="#corner" transform="translate(1600 0) scale(-1 1)"/>
+  <use href="#corner" transform="translate(0 900) scale(1 -1)"/>
+  <use href="#corner" transform="translate(1600 900) scale(-1 -1)"/>
+  <rect x="40" y="40" width="1520" height="820" stroke="#d4af37" stroke-width="0.6" opacity="0.35"/>
+  <rect x="48" y="48" width="1504" height="804" stroke="#f1dc8f" stroke-width="0.35" opacity="0.28"/>
+  <g stroke="#d4af37" stroke-width="0.7" opacity="0.55">
+    <path d="M760 30 H840"/>
+    <path d="M800 18 V42"/>
+    <path d="M784 30 L800 42 L816 30"/>
+    <path d="M760 870 H840"/>
+    <path d="M800 858 V882"/>
+    <path d="M784 870 L800 858 L816 870"/>
+  </g>
+</svg>

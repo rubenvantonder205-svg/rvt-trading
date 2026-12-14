@@ -2,10 +2,11 @@
 // A dropped socket fetches a new one-time URL. The old URL is never reused.
 
 import { getBot, getBotState, insertTrade, saveBotState, saveHeartbeat } from '../db.mjs';
-import { DERIV_BOT } from './constants.mjs';
+import { DERIV_BOT, DERIV_LONG_BOT } from './constants.mjs';
+import { LONG_PROFILE, SCALP_PROFILE } from './profiles.mjs';
 import { createSession } from './session.mjs';
 import { accountOtpPath, assertTradingSocket, derivRestUrl, envFlag, redactSecrets, selectTradingAccount } from './safety.mjs';
-import { DEFAULTS } from './strategy.mjs';
+import { DEFAULTS, LONG_DEFAULTS } from './strategy.mjs';
 
 const REST_ORIGIN = 'https://api.derivws.com';
 
@@ -20,6 +21,11 @@ async function readJson(response) {
 }
 
 export function startDerivBot(options = {}) {
+  const identity = options.bot ?? DERIV_BOT;
+  const cfg = options.cfg ?? DEFAULTS;
+  const profile = options.profile ?? SCALP_PROFILE;
+  const claims = options.claims ?? null;
+  const label = profile.logLabel || 'deriv bot';
   const enabled = options.enabled ?? envFlag('DERIV_BOT_ENABLED', false);
   const token = options.token ?? process.env.DERIV_API_TOKEN ?? '';
   const appId = options.appId ?? process.env.DERIV_APP_ID ?? '';
@@ -57,8 +63,8 @@ export function startDerivBot(options = {}) {
 
   function idleBody(error, notice) {
     return {
-      ea: DERIV_BOT.ea,
-      bot_id: DERIV_BOT.id,
+      ea: identity.ea,
+      bot_id: identity.id,
       source: 'deriv',
       balance: null,
       equity: null,
@@ -68,15 +74,15 @@ export function startDerivBot(options = {}) {
       login: null,
       server: null,
       company: 'Deriv',
-      name: DERIV_BOT.name,
-      symbol: DERIV_BOT.symbol,
-      magic: DERIV_BOT.magic,
+      name: identity.name,
+      symbol: identity.symbol,
+      magic: identity.magic,
       daily_pnl: null,
       daily_loss: null,
-      profit_cap: DEFAULTS.dailyProfitTarget,
-      loss_cap: DEFAULTS.dailyGrossLossLimit,
+      profit_cap: cfg.dailyProfitTarget,
+      loss_cap: cfg.dailyGrossLossLimit,
       entries_today: null,
-      max_trades: DEFAULTS.maxTradesPerDay,
+      max_trades: cfg.maxTradesPerDay,
       day_stopped: false,
       positions: [],
       error: error || null,
@@ -87,7 +93,7 @@ export function startDerivBot(options = {}) {
   }
 
   async function publish(body) {
-    const bot = await getBot(DERIV_BOT.id);
+    const bot = await getBot(identity.id);
     if (!bot) return;
     const heartbeat = {
       ...body,
@@ -102,7 +108,7 @@ export function startDerivBot(options = {}) {
     const stamp = Date.now();
     if (!force && stamp - lastPersist < 2000) return;
     lastPersist = stamp;
-    await saveBotState(DERIV_BOT.id, session.exportState());
+    await saveBotState(identity.id, session.exportState());
     const view = session.view();
     await publish(view.heartbeat);
     for (const deal of session.takeDeals()) {
@@ -122,9 +128,9 @@ export function startDerivBot(options = {}) {
         net: deal.net,
         duration_sec: deal.durationSec,
         exit_reason: deal.exitReason,
-        magic: String((await getBot(DERIV_BOT.id))?.magic ?? DERIV_BOT.magic),
+        magic: String((await getBot(identity.id))?.magic ?? identity.magic),
         comment: deal.comment,
-        bot_id: DERIV_BOT.id,
+        bot_id: identity.id,
       });
     }
   }
@@ -165,7 +171,7 @@ export function startDerivBot(options = {}) {
     const delay = Math.min(30_000, 1000 * (2 ** Math.min(retry, 5))) + Math.floor(Math.random() * 250);
     retry += 1;
     reconnectTimer = setTimeout(() => {
-      connect().catch((error) => log(`deriv bot reconnect: ${error.message}`));
+      connect().catch((error) => log(`${label} reconnect: ${error.message}`));
     }, delay);
     if (reconnectTimer.unref) reconnectTimer.unref();
   }
@@ -183,7 +189,7 @@ export function startDerivBot(options = {}) {
       if (!picked.ok) {
         session.setFatal(picked.error);
         await persist(true);
-        log('deriv bot: refusing to trade because the account is not a virtual demo');
+        log(`${label}: refusing to trade because the account is not a virtual demo`);
         startResolve();
         return;
       }
@@ -193,7 +199,7 @@ export function startDerivBot(options = {}) {
       if (!checked.ok) {
         session.setFatal(checked.error);
         await persist(true);
-        log('deriv bot: refusing the trading socket');
+        log(`${label}: refusing the trading socket`);
         startResolve();
         return;
       }
@@ -214,7 +220,7 @@ export function startDerivBot(options = {}) {
     } catch (error) {
       session.setFatal('Could not reach Deriv. The bot will try again. No trade was opened.');
       await persist(true);
-      log(`deriv bot: ${error.message}`);
+      log(`${label}: ${error.message}`);
       startResolve();
       scheduleReconnect();
       return;
@@ -225,7 +231,7 @@ export function startDerivBot(options = {}) {
     try {
       ws = new WebSocketImpl(otpUrl);
     } catch (error) {
-      log(`deriv bot: ${redactSecrets(error?.message || 'socket failed', secrets)}`);
+      log(`${label}: ${redactSecrets(error?.message || 'socket failed', secrets)}`);
       scheduleReconnect();
       return;
     }
@@ -235,7 +241,7 @@ export function startDerivBot(options = {}) {
       if (dropped || gen !== generation || stopped) return;
       dropped = true;
       socketDemo = false;
-      log(`deriv bot: connection dropped (${redactSecrets(error?.message || 'closed', secrets)})`);
+      log(`${label}: connection dropped (${redactSecrets(error?.message || 'closed', secrets)})`);
       scheduleReconnect();
     };
     ws.addEventListener('open', () => {
@@ -246,7 +252,7 @@ export function startDerivBot(options = {}) {
       retry = 0;
       session.start();
       flush(gen);
-      log(`deriv bot: connected (${account.account_type === 'demo' ? 'demo' : 'real'})`);
+      log(`${label}: connected (${account.account_type === 'demo' ? 'demo' : 'real'})`);
       startResolve();
     });
     ws.addEventListener('message', (event) => {
@@ -273,22 +279,22 @@ export function startDerivBot(options = {}) {
         } catch {
           continue;
         }
-        const bot = await getBot(DERIV_BOT.id);
+        const bot = await getBot(identity.id);
         session.setTradingEnabled(Boolean(bot?.tradingEnabled));
         const result = session.handle(msg);
         flush(item.gen);
         await persist(result.urgent);
       }
     } catch (error) {
-      log(`deriv bot: ${redactSecrets(error?.message || 'loop failed', secrets)}`);
+      log(`${label}: ${redactSecrets(error?.message || 'loop failed', secrets)}`);
     } finally {
       pumping = false;
     }
   }
 
   async function run() {
-    session = createSession({ now });
-    const saved = await getBotState(DERIV_BOT.id);
+    session = createSession({ now, cfg, profile, claims });
+    const saved = await getBotState(identity.id);
     if (saved) session.restore(saved);
     if (!enabled) {
       await publish(idleBody(null, 'Set DERIV_API_TOKEN, DERIV_APP_ID, and DERIV_BOT_ENABLED=true to run this bot. It does nothing until then.'));
@@ -318,7 +324,7 @@ export function startDerivBot(options = {}) {
   }
 
   run().catch((error) => {
-    log(`deriv bot: ${redactSecrets(error?.message || 'failed to start', secrets)}`);
+    log(`${label}: ${redactSecrets(error?.message || 'failed to start', secrets)}`);
     startReject(error);
   });
 
@@ -389,5 +395,24 @@ export function startDerivBot(options = {}) {
       }
     },
   };
+}
+
+// Second Deriv bot. Same demo token and app id as the scalper. Unset
+// DERIV_LONG_BOT_ENABLED follows DERIV_BOT_ENABLED. It never turns on live
+// trading and it does not place manual buys.
+export function startDerivLongBot(options = {}) {
+  const raw = process.env.DERIV_LONG_BOT_ENABLED;
+  const enabled = options.enabled ?? (
+    raw == null || String(raw).trim() === ''
+      ? envFlag('DERIV_BOT_ENABLED', false)
+      : envFlag('DERIV_LONG_BOT_ENABLED', false)
+  );
+  return startDerivBot({
+    ...options,
+    enabled,
+    bot: DERIV_LONG_BOT,
+    cfg: LONG_DEFAULTS,
+    profile: LONG_PROFILE,
+  });
 }
 
