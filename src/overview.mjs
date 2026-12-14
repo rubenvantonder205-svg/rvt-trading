@@ -5,6 +5,7 @@
 import { buildAccount, chartSymbol } from './chart.mjs';
 import { PIPS_TOOLTIP, pipsCaught } from './pips.mjs';
 import { formatJhb } from './stats.mjs';
+import { statsByBot } from './insights.mjs';
 
 const RECENT_CLOSED = 10;
 
@@ -45,6 +46,15 @@ function epochMs(value) {
   if (value == null || value === '') return null;
   const ms = typeof value === 'number' ? (value > 1e12 ? value : value * 1000) : Date.parse(value);
   return Number.isFinite(ms) ? ms : null;
+}
+
+// MT5 margin level = equity / margin used x 100. Blank when no margin is used.
+export function marginLevelOf(margin, equity) {
+  if (!margin || !margin.applies) return null;
+  const used = finite(margin.margin);
+  const eq = finite(equity);
+  if (used == null || used <= 0 || eq == null) return null;
+  return Math.round((eq / used) * 10000) / 100;
 }
 
 export async function overviewPayload({ bots, heartbeats, trades, source, now = Date.now(), offlineMs = 120_000, fresh = false }) {
@@ -93,6 +103,8 @@ export async function overviewPayload({ bots, heartbeats, trades, source, now = 
       floating: account.floating,
       todayPnl: account.todayPnl,
       margin,
+      marginLevel: marginLevelOf(margin, account.equity),
+      profit: account.floating,
       openCount: account.positions.length,
     });
 
@@ -144,6 +156,7 @@ export async function overviewPayload({ bots, heartbeats, trades, source, now = 
     updatedAt: new Date(now).toISOString(),
     pipsTooltip: PIPS_TOOLTIP,
     accounts,
+    stats: statsByBot(bots, Array.isArray(trades) ? trades : [], now),
     openTrades,
     recentClosed,
   };

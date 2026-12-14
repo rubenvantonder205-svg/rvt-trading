@@ -29,7 +29,7 @@ export function formatJhb(value) {
     minute: '2-digit',
     hourCycle: 'h23',
   }).format(d);
-  return `${date}, ${time}`;
+  return `${date}, ${time} SAST`;
 }
 
 export function labelDate(ymd) {
