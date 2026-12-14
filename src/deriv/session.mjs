@@ -25,6 +25,7 @@ import {
   maxHoldExit,
   rollDaily,
   roundMoney,
+  stochEntry,
   stochExit,
   symbolKind,
 } from './strategy.mjs';
@@ -69,6 +70,7 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
   let correctionUsed = false;
   let urgent = false;
   let livePriced = false;
+  let loggedBarsEpoch = null;
 
   function send(payload) {
     outbox.push({ ...payload, req_id: req });
@@ -274,16 +276,46 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
       entryArmed = true;
       lastEntryEpoch = closedEpoch;
       considerEntry();
+      logBars(closedEpoch);
       return;
     }
     if (closedEpoch !== lastEntryEpoch) {
       lastEntryEpoch = closedEpoch;
       considerEntry();
     }
+    logBars(closedEpoch);
+  }
+
+  // One terse line per new closed M5 bar: the last stored bar starts for each
+  // timeframe, so the logs show whether the stored series stays aligned.
+  function logBars(closedEpoch) {
+    if (loggedBarsEpoch === closedEpoch) return;
+    loggedBarsEpoch = closedEpoch;
+    const tail = (g) => closed(g).slice(-3).map((bar) => bar.epoch).join(',');
+    const aligned = [GRANULARITY.M5, GRANULARITY.H1, GRANULARITY.H4]
+      .every((g) => closed(g).every((bar) => bar.epoch % g === 0));
+    console.log('deriv bot: bars m5=[' + tail(GRANULARITY.M5) + '] h1=[' + tail(GRANULARITY.H1)
+      + '] h4=[' + tail(GRANULARITY.H4) + '] aligned=' + (aligned ? 'yes' : 'no'));
+  }
+
+  // Log only when the M5 stochastic sell signal is present but no trade opens,
+  // at most once per closed bar and reason.
+  let lastRejectLog = '';
+  function logRejected(reason) {
+    if (kind !== 'crash') return;
+    const m5 = closed(GRANULARITY.M5);
+    if (m5.length < 2 || !stochEntry(m5, -1, cfg)) return;
+    const key = m5[m5.length - 1].epoch + ':' + reason;
+    if (key === lastRejectLog) return;
+    lastRejectLog = key;
+    console.log('deriv bot: sell signal rejected (' + reason + ') bar ' + m5[m5.length - 1].epoch);
   }
 
   function considerEntry() {
-    if (fatal || suspended || pendingBuy || buyAmbiguous || position || pendingSell) return;
+    if (fatal) { logRejected('bot error'); return; }
+    if (suspended) { logRejected('symbol suspended'); return; }
+    if (pendingBuy || buyAmbiguous || pendingSell) { logRejected('order pending'); return; }
+    if (position) { logRejected('position open'); return; }
     if (!portfolioSeen || !symbol || !terms || !quote) return;
     ensureDay();
     const day = assessDay(daily, 0, cfg);
@@ -291,9 +323,10 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
       daily.stopped = true;
       notice = 'The daily cap was hit. No new trades until South African midnight.';
       markUrgent();
+      logRejected(day.reason);
       return;
     }
-    if (daily.stopped) return;
+    if (daily.stopped) { logRejected('day stopped'); return; }
     const decision = entryDecision({
       kind,
       h1: closed(GRANULARITY.H1),
@@ -305,13 +338,14 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
       tradesToday: daily.entries.length,
       cfg,
     });
-    if (!decision.enter) return;
-    if (decision.contractType !== 'MULTDOWN' || contractTypeFor(kind, 'sell') !== 'MULTDOWN') return;
+    if (!decision.enter) { logRejected(decision.reason); return; }
+    if (decision.contractType !== 'MULTDOWN' || contractTypeFor(kind, 'sell') !== 'MULTDOWN') { logRejected('direction blocked'); return; }
     const m5 = closed(GRANULARITY.M5);
-    if (m5.length < MIN_BARS || closed(GRANULARITY.H1).length < MIN_BARS || closed(GRANULARITY.H4).length < MIN_BARS) return;
+    if (m5.length < MIN_BARS || closed(GRANULARITY.H1).length < MIN_BARS || closed(GRANULARITY.H4).length < MIN_BARS) { logRejected('not enough bars'); return; }
     const stake = chooseStake(terms, null);
     if (!(stake > 0)) {
       notice = 'Crash 600 has no minimum stake yet, so no trade was opened.';
+      logRejected('no stake');
       return;
     }
     const planned = stopForQuote({
@@ -325,6 +359,7 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
     });
     if (!planned.ok) {
       notice = 'No trade was opened because the stop could not be placed.';
+      logRejected('stop: ' + (planned.reason || 'could not be placed'));
       return;
     }
     correctionUsed = false;
@@ -380,7 +415,7 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
         if (close != null) quote = close;
       }
     }
-    const live = normaliseCandle(msg.ohlc);
+    const live = normaliseCandle(msg.ohlc, undefined, granularity);
     if (live) {
       book.upsert(granularity, live, 'server');
       if (quote == null) quote = live.close;

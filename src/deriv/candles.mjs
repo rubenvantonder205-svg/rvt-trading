@@ -10,9 +10,21 @@ function num(value) {
   return Number.isFinite(n) ? n : null;
 }
 
-export function normaliseCandle(raw, epochFallback) {
+// Live OHLC updates carry epoch = time of the latest tick (mid-bar) and
+// open_time = the candle start. Key every candle by its start, so updates to
+// the current bar replace it in place. History candles have epoch = start and
+// no open_time. Without open_time, floor epoch to the timeframe.
+export function candleStart(raw, granularity, epochFallback) {
+  const openTime = num(raw?.open_time);
+  const base = openTime != null ? openTime : num(raw?.epoch ?? epochFallback);
+  if (base == null) return null;
+  const g = Number(granularity);
+  return Number.isFinite(g) && g > 0 ? bucketEpoch(base, g) : base;
+}
+
+export function normaliseCandle(raw, epochFallback, granularity) {
   if (!raw || typeof raw !== 'object') return null;
-  const epoch = num(raw.epoch ?? raw.open_time ?? epochFallback);
+  const epoch = granularity ? candleStart(raw, granularity, epochFallback) : num(raw.epoch ?? raw.open_time ?? epochFallback);
   const open = num(raw.open);
   const high = num(raw.high);
   const low = num(raw.low);
@@ -54,13 +66,13 @@ export function createBook() {
     replace(granularity, candles, source = 'server') {
       const normalised = [];
       for (const raw of candles || []) {
-        const candle = normaliseCandle(raw);
+        const candle = normaliseCandle(raw, undefined, granularity);
         if (candle) normalised.push({ ...candle, source });
       }
       write(granularity, normalised);
     },
     upsert(granularity, raw, source = 'server') {
-      const candle = normaliseCandle(raw);
+      const candle = normaliseCandle(raw, undefined, granularity);
       if (!candle) return false;
       const next = list(granularity).slice();
       const idx = next.findIndex((row) => row.epoch === candle.epoch);
