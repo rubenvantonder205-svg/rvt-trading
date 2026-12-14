@@ -18,6 +18,8 @@ const state = {
   currency: 'USD',
   chatEnabled: false,
   polling: null,
+  overview: null,
+  overviewBusy: false,
 };
 
 function botQuery() {
@@ -298,15 +300,229 @@ function renderDashboard() {
     root.append(el('div', 'banner', 'A daily cap has been hit. The bot will not open new trades until midnight South Africa time. Open trades are still closed by the bot’s normal rules.'));
   }
 
-  root.append(el('h2', '', 'Open trades'));
-  const list = el('div', 'trade-list');
-  if (!dash.positions.length) {
-    list.append(el('p', 'empty', dash.online ? 'No open trades right now.' : 'No open trades in the last update.'));
-  } else {
-    for (const pos of dash.positions) list.append(positionCard(pos));
-  }
-  root.append(list);
+  renderOverview(root);
+
   root.append(el('p', 'note', 'Times are South Africa (Johannesburg). The moving candles behind the page are decoration, not your live chart.'));
+}
+
+const PIPS_TIP = "Pips = price move in the trade's favour, in index points (1 pip = 1.00 of price). Sell: open price − current/close price. Buy: current/close price − open price.";
+const REFRESH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Refresh</span>';
+
+function pipsText(value) {
+  if (value == null || !Number.isFinite(Number(value))) return '—';
+  const n = Number(value);
+  const abs = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (n > 0) return `+${abs}`;
+  if (n < 0) return `-${abs}`;
+  return abs;
+}
+
+function pipsHeader(label = 'Pips') {
+  const th = document.createElement('th');
+  th.className = 'pips-head';
+  th.title = state.overview?.pipsTooltip || PIPS_TIP;
+  th.append(document.createTextNode(label + ' '));
+  const mark = el('span', 'pips-info', '?');
+  mark.setAttribute('aria-label', th.title);
+  th.append(mark);
+  return th;
+}
+
+function refreshButton(label) {
+  const btn = el('button', 'cx-refresh ov-refresh');
+  btn.type = 'button';
+  btn.title = 'Refresh now';
+  btn.setAttribute('aria-label', label);
+  btn.innerHTML = REFRESH_ICON;
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    btn.classList.add('spinning');
+    const started = Date.now();
+    try {
+      await Promise.all([loadDashboard(), loadOverview({ force: true })]);
+    } catch { /* the next poll retries */ }
+    setTimeout(() => { btn.disabled = false; btn.classList.remove('spinning'); }, Math.max(0, 500 - (Date.now() - started)));
+  });
+  return btn;
+}
+
+function sectionHead(title, extra) {
+  const head = el('div', 'ov-head');
+  head.append(el('h2', '', title));
+  if (extra) head.append(extra);
+  return head;
+}
+
+function marginText(m, key, currency) {
+  if (!m || !m.applies) return 'n/a';
+  const v = m[key];
+  return v == null ? 'n/a' : money(v, currency);
+}
+
+
+// Small screens: one card per trade instead of a wide table.
+function tradeCards(rows, kind) {
+  const list = el('div', 'ov-cards');
+  for (const t of rows) {
+    const card = el('article', 'ov-tcard');
+    const top = el('div', 'trade-top');
+    top.append(el('strong', '', t.botName || t.botId), el('span', `side ${t.side}`, t.side === 'sell' ? 'SELL' : 'BUY'));
+    card.append(top);
+    card.append(row('Symbol', t.symbol || '—'));
+    if (kind === 'open') {
+      card.append(row('Opened (SAST)', t.openLabel || '—'), row('Open price', price(t.openPrice)), row('Current price', price(t.currentPrice)));
+    } else {
+      card.append(row('Closed (SAST)', t.closeLabel || '—'), row('Entry', price(t.openPrice)), row('Exit', price(t.closePrice)));
+    }
+    const pipsLine = row('Pips caught', pipsText(t.pips));
+    pipsLine.title = state.overview?.pipsTooltip || PIPS_TIP;
+    pipsLine.querySelector('b').className = t.pips == null ? '' : pnlClass(t.pips);
+    card.append(pipsLine);
+    const pnlLine = row(kind === 'open' ? 'P&L' : 'Profit', money(t.profit, kind === 'open' ? t.currency : state.currency, true));
+    pnlLine.querySelector('b').className = pnlClass(t.profit);
+    card.append(pnlLine);
+    list.append(card);
+  }
+  return list;
+}
+
+function renderOverview(root) {
+  const ov = state.overview;
+  const head = sectionHead('All bots: balance, equity and margin', refreshButton('Refresh dashboard'));
+  root.append(head);
+  if (!ov) {
+    root.append(el('p', 'empty', 'Loading account numbers…'));
+    return;
+  }
+  const grid = el('div', 'ov-bots');
+  for (const a of ov.accounts || []) {
+    const card = el('article', `ov-bot${a.online ? '' : ' dim'}`);
+    const top = el('div', 'ov-bot-top');
+    top.append(el('strong', '', a.name));
+    top.append(el('span', `ov-status ${a.online ? 'on' : 'off'}`, a.hasHeartbeat ? (a.online ? 'Live' : 'Offline') : 'No data'));
+    card.append(top);
+    card.append(el('p', 'note', `${a.broker} · ${a.symbol}${a.kind === 'deriv' ? ' · Deriv demo' : ' · MT5'}`));
+    const m = el('div', 'ov-metrics');
+    const add = (label, value, cls = '', tip = '') => {
+      const c = el('div', 'ov-metric');
+      c.append(el('span', 'k', label));
+      c.append(el('b', cls, value));
+      if (tip) c.title = tip;
+      m.append(c);
+    };
+    add('Balance', money(a.balance, a.currency));
+    add('Equity', money(a.equity, a.currency));
+    add('Margin used', marginText(a.margin, 'margin', a.currency), '', a.margin?.note || 'Margin used by open trades, as the bot reports it.');
+    add('Free margin', marginText(a.margin, 'marginFree', a.currency), '', a.margin?.note || 'Free margin, as the bot reports it.');
+    add('Today P&L', a.todayPnl == null ? '—' : money(a.todayPnl, a.currency, true), a.todayPnl == null ? '' : pnlClass(a.todayPnl));
+    add('Open trades', String(a.openCount ?? 0));
+    card.append(m);
+    const foot = [];
+    if (a.margin && !a.margin.applies) foot.push('Margin: n/a. ' + (a.margin.note || ''));
+    else if (a.margin?.note) foot.push('Margin: n/a. ' + a.margin.note);
+    if (a.hasHeartbeat) foot.push((a.online ? 'Updated ' : 'Last update ') + ago(a.ageSeconds));
+    else foot.push('No update received yet');
+    if (!a.online && a.hasHeartbeat) foot.push('numbers are the last it sent');
+    card.append(el('p', 'note', foot.join(' · ')));
+    grid.append(card);
+  }
+  root.append(grid);
+
+  const open = ov.openTrades || [];
+  root.append(sectionHead(`Open trades, all bots (${open.length})`));
+  if (!open.length) {
+    root.append(el('p', 'empty', 'No open trades right now.'));
+  } else {
+    const wrap = el('div', 'table-wrap');
+    const table = document.createElement('table');
+    table.className = 'ov-table';
+    const thead = document.createElement('thead');
+    const tr = document.createElement('tr');
+    for (const [label, left] of [['Bot', true], ['Symbol', true], ['Direction'], ['Opened (SAST)', true], ['Open price'], ['Current price'], [null], ['P&L']] ) {
+      if (label == null) { tr.append(pipsHeader('Pips caught')); continue; }
+      const th = document.createElement('th');
+      if (left) th.className = 'left';
+      th.textContent = label;
+      tr.append(th);
+    }
+    thead.append(tr);
+    table.append(thead);
+    const body = document.createElement('tbody');
+    for (const t of open) {
+      const rowEl = document.createElement('tr');
+      rowEl.append(
+        cell(t.botName || t.botId, true),
+        cell(t.symbol || '—', true),
+        cell(t.side === 'sell' ? 'Sell' : 'Buy', false, t.side === 'sell' ? 'neg' : 'pos'),
+        cell(t.openLabel || '—', true),
+        cell(price(t.openPrice)),
+        cell(price(t.currentPrice)),
+        cell(pipsText(t.pips), false, pnlClass(t.pips)),
+        cell(money(t.profit, t.currency, true), false, pnlClass(t.profit))
+      );
+      if (t.currentSource === 'feed') rowEl.children[5].title = 'Latest price from the public Deriv price feed.';
+      body.append(rowEl);
+    }
+    table.append(body);
+    wrap.append(table);
+    wrap.classList.add('ov-wide');
+    root.append(wrap, tradeCards(open, 'open'));
+  }
+
+  const closed = ov.recentClosed || [];
+  root.append(sectionHead('Recent closed trades'));
+  if (!closed.length) {
+    root.append(el('p', 'empty', 'No closed trades yet.'));
+  } else {
+    const wrap = el('div', 'table-wrap');
+    const table = document.createElement('table');
+    table.className = 'ov-table';
+    const thead = document.createElement('thead');
+    const tr = document.createElement('tr');
+    for (const [label, left] of [['Bot', true], ['Symbol', true], ['Direction'], ['Closed (SAST)', true], ['Entry'], ['Exit'], [null], ['Profit']]) {
+      if (label == null) { tr.append(pipsHeader('Pips caught')); continue; }
+      const th = document.createElement('th');
+      if (left) th.className = 'left';
+      th.textContent = label;
+      tr.append(th);
+    }
+    thead.append(tr);
+    table.append(thead);
+    const body = document.createElement('tbody');
+    for (const t of closed) {
+      const rowEl = document.createElement('tr');
+      rowEl.append(
+        cell(t.botName || t.botId, true),
+        cell(t.symbol || '—', true),
+        cell(t.side === 'sell' ? 'Sell' : 'Buy', false, t.side === 'sell' ? 'neg' : 'pos'),
+        cell(t.closeLabel || '—', true),
+        cell(price(t.openPrice)),
+        cell(price(t.closePrice)),
+        cell(pipsText(t.pips), false, pnlClass(t.pips)),
+        cell(money(t.profit, state.currency, true), false, pnlClass(t.profit))
+      );
+      body.append(rowEl);
+    }
+    table.append(body);
+    wrap.append(table);
+    wrap.classList.add('ov-wide');
+    root.append(wrap, tradeCards(closed, 'closed'));
+  }
+  const tip = el('p', 'note', (ov.pipsTooltip || PIPS_TIP) + ' Times are South Africa (Johannesburg).');
+  root.append(tip);
+}
+
+async function loadOverview(options = {}) {
+  if (state.overviewBusy) return;
+  state.overviewBusy = true;
+  try {
+    const next = await api('/api/overview' + (options.force ? '?fresh=1' : ''));
+    const changed = JSON.stringify(next) !== JSON.stringify(state.overview);
+    state.overview = next;
+    if ((changed || options.force) && !views.dashboard.hidden) renderDashboard();
+  } finally {
+    state.overviewBusy = false;
+  }
 }
 
 function metric(label, value) {
@@ -498,7 +714,7 @@ function renderHistory(data) {
   }
   const wrap = el('div', 'table-wrap');
   const table = document.createElement('table');
-  table.innerHTML = '<thead><tr><th class="left">Bot</th><th class="left">Symbol</th><th>Direction</th><th>Lots</th><th>Opened</th><th>Closed</th><th>Entry</th><th>Exit</th><th>Profit</th><th>Time held</th></tr></thead>';
+  table.innerHTML = '<thead><tr><th class="left">Bot</th><th class="left">Symbol</th><th>Direction</th><th>Lots</th><th>Opened</th><th>Closed</th><th>Entry</th><th>Exit</th><th class="pips-head" title="' + PIPS_TIP + '">Pips caught</th><th>Profit</th><th>Time held</th></tr></thead>';
   const body = document.createElement('tbody');
   for (const trade of data.trades) {
     const tr = document.createElement('tr');
@@ -511,6 +727,7 @@ function renderHistory(data) {
       cell(trade.closeLabel || '—'),
       cell(price(trade.openPrice)),
       cell(price(trade.closePrice)),
+      cell(pipsText(trade.pips), false, pnlClass(trade.pips)),
       cell(money(trade.profit, state.currency, true), false, pnlClass(trade.profit)),
       cell(trade.durationLabel || 'Not reported')
     );
@@ -823,6 +1040,7 @@ function startPolling() {
   state.polling = setInterval(() => {
     if (document.hidden || !state.user) return;
     loadDashboard().catch(() => {});
+    if (!views.dashboard.hidden) loadOverview().catch(() => {});
     if (!views.history.hidden) loadHistory().catch(() => {});
   }, 5000);
 }
@@ -1215,13 +1433,14 @@ function buildPositionRow(parts, p) {
   top.append(left, pnl);
   const grid = el('div', 'cx-pos-grid');
   const fields = {};
-  for (const [key, label] of [['entry', 'Entry'], ['now', 'Now'], ['stop', 'Stop-loss'], ['size', 'Size'], ['open', 'Open for']]) {
+  for (const [key, label] of [['entry', 'Entry'], ['now', 'Now'], ['pips', 'Pips caught'], ['stop', 'Stop-loss'], ['size', 'Size'], ['open', 'Open for']]) {
     const cell = el('div', 'cx-pos-cell');
     cell.append(el('span', 'k', label));
     const value = el('b', '', '—');
     cell.append(value);
     grid.append(cell);
     fields[key] = value;
+    if (key === 'pips') cell.title = PIPS_TIP;
   }
   const close = el('button', 'ghost cx-close', 'Close');
   close.type = 'button';
@@ -1238,6 +1457,8 @@ function buildPositionRow(parts, p) {
       pnl.className = 'cx-pos-pnl ' + pnlClass(next.profit);
       fields.entry.textContent = chartPrice(next.entry);
       fields.now.textContent = chartPrice(next.current);
+      fields.pips.textContent = pipsText(next.pips);
+      fields.pips.className = next.pips == null ? '' : pnlClass(next.pips);
       fields.stop.textContent = next.sl == null ? 'none' : chartPrice(next.sl);
       fields.size.textContent = next.size == null ? '—' : (next.sizeKind === 'stake' ? money(next.size, cur) + ' stake' : next.size + ' lots');
       fields.open.textContent = openFor(next.openedAt ? next.openedAt * 1000 : 0);
@@ -1397,6 +1618,7 @@ function route() {
     return;
   }
   showView('dashboard');
+  loadOverview().catch(() => {});
   if (state.dash) renderDashboard();
   else loadDashboard().catch((error) => views.dashboard.append(el('p', 'form-error', error.message)));
 }
