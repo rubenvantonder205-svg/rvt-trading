@@ -7,6 +7,7 @@ const views = {
   bots: document.getElementById('view-bots'),
   charts: document.getElementById('view-charts'),
   history: document.getElementById('view-history'),
+  insights: document.getElementById('view-insights'),
   settings: document.getElementById('view-settings'),
 };
 
@@ -20,6 +21,14 @@ const state = {
   polling: null,
   overview: null,
   overviewBusy: false,
+  overviewError: '',
+  prevTerm: {},
+  statsRange: localStorage.getItem('rvt-stats') === 'all' ? 'all' : 'today',
+  insights: null,
+  insightsBot: 'all',
+  insightsBusy: false,
+  insightsError: '',
+  rejFilter: '',
 };
 
 function botQuery() {
@@ -191,7 +200,9 @@ function paintChip(dash) {
 
 function setNav(name) {
   document.querySelectorAll('[data-nav]').forEach((node) => {
-    node.classList.toggle('active', node.getAttribute('data-nav') === name);
+    const on = node.getAttribute('data-nav') === name;
+    node.classList.toggle('active', on);
+    if (on) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
   });
 }
 
@@ -212,6 +223,7 @@ function renderDashboard() {
   }
   state.currency = dash.currency || 'USD';
   paintChip(dash);
+  renderBotSwitch(root);
   const status = statusOf(dash);
   const hero = el('section', `hero ${status.kind}`);
   const glyph = el('div', 'glyph');
@@ -249,14 +261,9 @@ function renderDashboard() {
   chartLink.href = '#/charts';
   root.append(chartLink);
 
-  const cards = el('div', `cards${dash.online ? '' : ' dim'}`);
-  cards.append(metric('Balance', money(dash.account?.balance), false));
-  cards.append(metric('Equity', money(dash.account?.equity), false));
-  root.append(cards);
-  if (!dash.online && dash.account) {
-    root.append(el('p', 'note', 'Balance and equity are the last numbers MetaTrader sent. They are not live while the bot is offline.'));
-  }
+  renderTerminal(root);
 
+  root.append(sectionTitle('Today'));
   const today = dash.today || {};
   const panel = el('section', 'panel bars');
   const result = el('div');
@@ -292,7 +299,7 @@ function renderDashboard() {
       : `${today.entries} new trades today. No daily trade limit is set.`));
   }
   if (!today.fromBot) {
-    panel.append(el('p', 'note', 'The +$80 and -$15 lines are the bot’s usual caps. Live numbers appear when MetaTrader connects.'));
+    panel.append(el('p', 'note', 'The +$80 and -$15 lines are the bot’s usual daily caps (the bot stops for the day at either). Live numbers appear when MetaTrader connects.'));
   }
   root.append(panel);
 
@@ -300,6 +307,7 @@ function renderDashboard() {
     root.append(el('div', 'banner', 'A daily cap has been hit. The bot will not open new trades until midnight South Africa time. Open trades are still closed by the bot’s normal rules.'));
   }
 
+  renderWinStats(root);
   renderOverview(root);
 
   root.append(el('p', 'note', 'Times are South Africa (Johannesburg). The moving candles behind the page are decoration, not your live chart.'));
@@ -328,7 +336,7 @@ function pipsHeader(label = 'Pips') {
   return th;
 }
 
-function refreshButton(label) {
+function refreshButton(label, action) {
   const btn = el('button', 'cx-refresh ov-refresh');
   btn.type = 'button';
   btn.title = 'Refresh now';
@@ -339,7 +347,8 @@ function refreshButton(label) {
     btn.classList.add('spinning');
     const started = Date.now();
     try {
-      await Promise.all([loadDashboard(), loadOverview({ force: true })]);
+      if (action) await action();
+      else await Promise.all([loadDashboard(), loadOverview({ force: true })]);
     } catch { /* the next poll retries */ }
     setTimeout(() => { btn.disabled = false; btn.classList.remove('spinning'); }, Math.max(0, 500 - (Date.now() - started)));
   });
@@ -370,9 +379,9 @@ function tradeCards(rows, kind) {
     card.append(top);
     card.append(row('Symbol', t.symbol || '—'));
     if (kind === 'open') {
-      card.append(row('Opened (SAST)', t.openLabel || '—'), row('Open price', price(t.openPrice)), row('Current price', price(t.currentPrice)));
+      card.append(row('Opened', t.openLabel || '—'), row('Open price', price(t.openPrice)), row('Current price', price(t.currentPrice)));
     } else {
-      card.append(row('Closed (SAST)', t.closeLabel || '—'), row('Entry', price(t.openPrice)), row('Exit', price(t.closePrice)));
+      card.append(row('Closed', t.closeLabel || '—'), row('Entry', price(t.openPrice)), row('Exit', price(t.closePrice)));
     }
     const pipsLine = row('Pips caught', pipsText(t.pips));
     pipsLine.title = state.overview?.pipsTooltip || PIPS_TIP;
@@ -388,10 +397,20 @@ function tradeCards(rows, kind) {
 
 function renderOverview(root) {
   const ov = state.overview;
-  const head = sectionHead('All bots: balance, equity and margin', refreshButton('Refresh dashboard'));
+  const head = sectionHead('All bots', refreshButton('Refresh dashboard'));
   root.append(head);
   if (!ov) {
-    root.append(el('p', 'empty', 'Loading account numbers…'));
+    if (state.overviewError) {
+      const box = el('div', 'state-box bad');
+      box.append(el('p', '', 'Could not load the bot numbers. ' + state.overviewError));
+      const retry = el('button', 'ghost', 'Try again');
+      retry.type = 'button';
+      retry.addEventListener('click', () => loadOverview({ force: true }).catch(() => {}));
+      box.append(retry);
+      root.append(box);
+    } else {
+      root.append(el('p', 'empty', 'Loading account numbers…'));
+    }
     return;
   }
   const grid = el('div', 'ov-bots');
@@ -412,8 +431,8 @@ function renderOverview(root) {
     };
     add('Balance', money(a.balance, a.currency));
     add('Equity', money(a.equity, a.currency));
-    add('Margin used', marginText(a.margin, 'margin', a.currency), '', a.margin?.note || 'Margin used by open trades, as the bot reports it.');
-    add('Free margin', marginText(a.margin, 'marginFree', a.currency), '', a.margin?.note || 'Free margin, as the bot reports it.');
+    add('Margin used', marginText(a.margin, 'margin', a.currency), '', a.margin?.note || GLOSSARY.margin);
+    add('Free margin', marginText(a.margin, 'marginFree', a.currency), '', a.margin?.note || GLOSSARY.freeMargin);
     add('Today P&L', a.todayPnl == null ? '—' : money(a.todayPnl, a.currency, true), a.todayPnl == null ? '' : pnlClass(a.todayPnl));
     add('Open trades', String(a.openCount ?? 0));
     card.append(m);
@@ -438,7 +457,7 @@ function renderOverview(root) {
     table.className = 'ov-table';
     const thead = document.createElement('thead');
     const tr = document.createElement('tr');
-    for (const [label, left] of [['Bot', true], ['Symbol', true], ['Direction'], ['Opened (SAST)', true], ['Open price'], ['Current price'], [null], ['P&L']] ) {
+    for (const [label, left] of [['Bot', true], ['Symbol', true], ['Direction'], ['Opened', true], ['Open price'], ['Current price'], [null], ['P&L']] ) {
       if (label == null) { tr.append(pipsHeader('Pips caught')); continue; }
       const th = document.createElement('th');
       if (left) th.className = 'left';
@@ -479,7 +498,7 @@ function renderOverview(root) {
     table.className = 'ov-table';
     const thead = document.createElement('thead');
     const tr = document.createElement('tr');
-    for (const [label, left] of [['Bot', true], ['Symbol', true], ['Direction'], ['Closed (SAST)', true], ['Entry'], ['Exit'], [null], ['Profit']]) {
+    for (const [label, left] of [['Bot', true], ['Symbol', true], ['Direction'], ['Closed', true], ['Entry'], ['Exit'], [null], ['Profit']]) {
       if (label == null) { tr.append(pipsHeader('Pips caught')); continue; }
       const th = document.createElement('th');
       if (left) th.className = 'left';
@@ -517,11 +536,377 @@ async function loadOverview(options = {}) {
   state.overviewBusy = true;
   try {
     const next = await api('/api/overview' + (options.force ? '?fresh=1' : ''));
-    const changed = JSON.stringify(next) !== JSON.stringify(state.overview);
+    const changed = JSON.stringify(next) !== JSON.stringify(state.overview) || state.overviewError;
     state.overview = next;
+    state.overviewError = '';
     if ((changed || options.force) && !views.dashboard.hidden) renderDashboard();
+  } catch (error) {
+    state.overviewError = error.message || 'Try again.';
+    if (!views.dashboard.hidden && !state.overview) renderDashboard();
+    throw error;
   } finally {
     state.overviewBusy = false;
+  }
+}
+
+
+// ---------- GB-9: tips, bot switcher, MT5-style bar, win stats ----------
+const GLOSSARY = {
+  balance: 'Balance: money in the account from closed trades.',
+  equity: 'Equity: balance plus the profit or loss on trades that are still open.',
+  margin: 'Margin: money the broker sets aside to keep your open trades going.',
+  freeMargin: 'Free margin: equity minus margin. What is left to open new trades.',
+  marginLevel: 'Margin level: equity divided by margin, times 100. Higher is safer. Blank when no margin is used.',
+  profit: 'Profit: floating profit or loss on the trades open right now.',
+  caps: 'Daily caps: the bot stops for the day at the profit cap or the loss cap, and starts again at South African midnight.',
+  profitFactor: 'Profit factor: total won divided by total lost. Above 1.00 means more came in than went out.',
+  winRate: 'Win %: winning trades divided by all closed trades. A win is a profit above zero.',
+};
+
+function tip(text) {
+  const t = el('span', 'tip', '?');
+  t.tabIndex = 0;
+  t.setAttribute('role', 'note');
+  t.setAttribute('aria-label', text);
+  t.dataset.tip = text;
+  return t;
+}
+
+function labelWithTip(label, text) {
+  const wrap = el('span', 'k-tip');
+  wrap.append(document.createTextNode(label), tip(text));
+  return wrap;
+}
+
+function renderBotSwitch(root) {
+  const accounts = state.overview?.accounts || [];
+  if (!accounts.length) return;
+  const bar = el('nav', 'bot-switch');
+  bar.setAttribute('aria-label', 'Choose a bot');
+  bar.append(el('span', 'bot-switch-label', 'Bot'));
+  for (const a of accounts) {
+    const b = el('button', 'cx-pill' + (a.id === state.botId ? ' active' : ''), a.name);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', a.id === state.botId ? 'true' : 'false');
+    b.addEventListener('click', () => {
+      if (a.id === state.botId) return;
+      selectBot(a.id);
+      renderDashboard();
+      loadDashboard().catch(() => {});
+    });
+    bar.append(b);
+  }
+  root.append(bar);
+}
+
+function sectionTitle(text, help) {
+  const h = el('h2', 'section-title');
+  h.append(help ? labelWithTip(text, help) : document.createTextNode(text));
+  return h;
+}
+
+// Remember what each number showed last time so a change can flash.
+function flashClass(key, value) {
+  const prev = state.prevTerm[key];
+  state.prevTerm[key] = value;
+  if (prev == null || value == null || prev === value) return '';
+  return Number(value) > Number(prev) ? ' flash-up' : ' flash-down';
+}
+
+function renderTerminal(root) {
+  const ov = state.overview;
+  const a = ov?.accounts?.find((x) => x.id === state.botId);
+  const box = el('section', 'term' + (a && a.online ? ' live' : ' idle'));
+  const head = el('div', 'term-head');
+  const left = el('div', 'term-title');
+  left.append(el('span', 'term-dot'), el('strong', '', a ? a.name : (state.dash?.bot?.name || 'Account')));
+  const status = !a ? 'Loading…' : (!a.hasHeartbeat ? 'No data yet' : (a.online ? 'LIVE · ' + ago(a.ageSeconds) : 'OFFLINE · last seen ' + ago(a.ageSeconds)));
+  head.append(left, el('span', 'term-status', status));
+  box.append(head);
+  const grid = el('div', 'term-grid');
+  const cur = a?.currency || state.currency;
+  const cell = (key, label, help, text, cls = '', raw = null) => {
+    const c = el('div', 'term-cell');
+    c.append(el('span', 'term-k', ''));
+    c.firstChild.append(labelWithTip(label, help));
+    const v = el('b', 'term-v ' + cls + flashClass(key + ':' + (a?.id || ''), raw), text);
+    c.append(v);
+    grid.append(c);
+  };
+  const m = a?.margin;
+  const marginText = (k) => (!m || !m.applies || m[k] == null ? 'n/a' : money(m[k], cur));
+  cell('balance', 'Balance', GLOSSARY.balance, a ? money(a.balance, cur) : '—', '', a?.balance ?? null);
+  cell('equity', 'Equity', GLOSSARY.equity, a ? money(a.equity, cur) : '—', '', a?.equity ?? null);
+  cell('margin', 'Margin', GLOSSARY.margin, marginText('margin'), m && m.applies && m.margin != null ? '' : 'na', m?.margin ?? null);
+  cell('free', 'Free margin', GLOSSARY.freeMargin, marginText('marginFree'), m && m.applies && m.marginFree != null ? '' : 'na', m?.marginFree ?? null);
+  const level = a?.marginLevel;
+  cell('level', 'Margin level', GLOSSARY.marginLevel, level == null ? (m && m.applies && m.margin === 0 ? '—' : 'n/a') : level.toLocaleString('en-US', { maximumFractionDigits: 2 }) + '%', level == null ? 'na' : '', level);
+  const profit = a?.profit;
+  cell('profit', 'Profit', GLOSSARY.profit, profit == null ? '—' : money(profit, cur, true), profit == null ? '' : pnlClass(profit), profit);
+  box.append(grid);
+  const notes = [];
+  if (a && m && !m.applies) notes.push('Margin is n/a: ' + (m.note || 'this account has no margin.'));
+  else if (a && m && m.note) notes.push('Margin is n/a: ' + m.note);
+  if (a && !a.online && a.hasHeartbeat) notes.push('This bot is offline, so these are the last numbers it sent.');
+  if (!a && !state.overviewError) notes.push('Loading account numbers…');
+  if (state.overviewError) notes.push('Could not load account numbers. ' + state.overviewError);
+  if (notes.length) box.append(el('p', 'note term-note', notes.join(' ')));
+  root.append(box);
+}
+
+function statCard(title, s, subtitle) {
+  const card = el('article', 'stat-card');
+  card.append(el('strong', 'stat-title', title));
+  if (subtitle) card.append(el('p', 'note', subtitle));
+  if (!s || !s.trades) {
+    card.append(el('p', 'empty', 'No closed trades yet.'));
+    return card;
+  }
+  const top = el('div', 'stat-top');
+  const big = el('div', 'stat-big');
+  big.append(el('b', s.winRate >= 0.5 ? 'pos' : 'neg', percent(s.winRate)), labelWithTip('win rate', GLOSSARY.winRate));
+  top.append(big);
+  const counts = el('div', 'stat-counts');
+  counts.append(el('span', 'pos', s.wins + (s.wins === 1 ? ' win' : ' wins')), el('span', 'neg', s.losses + (s.losses === 1 ? ' loss' : ' losses')));
+  if (s.breakeven) counts.append(el('span', '', s.breakeven + ' breakeven'));
+  counts.append(el('span', 'k', s.trades + (s.trades === 1 ? ' trade' : ' trades')));
+  top.append(counts);
+  card.append(top);
+  const bar = el('div', 'track split');
+  const w = el('div', 'fill green');
+  w.style.width = (s.wins / s.trades * 100) + '%';
+  const l = el('div', 'fill red');
+  l.style.width = (s.losses / s.trades * 100) + '%';
+  bar.append(w, l);
+  card.append(bar);
+  const grid = el('div', 'stat-grid');
+  const add = (label, value, cls = '', help = '') => {
+    const c = el('div', 'stat-cell');
+    const k = el('span', 'k');
+    k.append(help ? labelWithTip(label, help) : document.createTextNode(label));
+    c.append(k, el('b', cls, value));
+    grid.append(c);
+  };
+  add('Net', money(s.net, state.currency, true), pnlClass(s.net));
+  add('Avg win', s.avgWin == null ? '—' : money(s.avgWin, state.currency, true), s.avgWin == null ? '' : 'pos');
+  add('Avg loss', s.avgLoss == null ? '—' : money(s.avgLoss, state.currency, true), s.avgLoss == null ? '' : 'neg');
+  add('Profit factor', s.profitFactorInfinite ? '∞' : (s.profitFactor == null ? '—' : s.profitFactor.toFixed(2)), '', GLOSSARY.profitFactor);
+  card.append(grid);
+  return card;
+}
+
+function renderWinStats(root, ov = state.overview) {
+  const head = el('div', 'ov-head');
+  head.append(sectionTitle('Win stats'));
+  const seg = el('div', 'seg');
+  for (const [key, label] of [['today', 'Today'], ['all', 'All time']]) {
+    const b = el('button', 'cx-pill cx-small' + (state.statsRange === key ? ' active' : ''), label);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', state.statsRange === key ? 'true' : 'false');
+    b.addEventListener('click', () => { state.statsRange = key; localStorage.setItem('rvt-stats', key); renderDashboard(); });
+    seg.append(b);
+  }
+  head.append(seg);
+  root.append(head);
+  if (!ov?.stats) {
+    root.append(el('p', 'empty', state.overviewError ? 'Could not load stats. Press Refresh to try again.' : 'Loading stats…'));
+    return;
+  }
+  const range = state.statsRange;
+  const sub = range === 'today' ? 'Today (South Africa time)' : 'All time';
+  const grid = el('div', 'stat-cards');
+  grid.append(statCard('All bots combined', ov.stats.all[range], sub));
+  for (const a of ov.accounts || []) grid.append(statCard(a.name, ov.stats.bots[a.id]?.[range], sub));
+  root.append(grid);
+  root.append(el('p', 'note', 'A win is a trade that made money, a loss lost money, breakeven is exactly zero. Details per bot are on the Insights page.'));
+}
+
+// ---------- GB-9: Bot Insights page ----------
+const INSIGHTS_REFRESH_MS = 15000;
+
+function followChip(f) {
+  if (!f || f.verdict === 'unknown' || f.status === 'no_feed' || f.status === 'no_data') return el('span', 'chip-flag none', '—');
+  const cls = { too_soon: 'warn', good_exit: 'good', mixed: 'mixed', flat: 'none', pending: 'none', waiting: 'none' }[f.verdict] || 'none';
+  const chip = el('span', 'chip-flag ' + cls, f.label || '—');
+  if (f.status === 'partial') chip.title = 'The 45 minutes after the exit are not over yet, so this can still change.';
+  return chip;
+}
+
+function insightsTradeCard(t) {
+  const card = el('article', 'ins-trade');
+  const top = el('div', 'trade-top');
+  const who = el('div', 'ins-who');
+  who.append(el('strong', '', t.botName || t.botId), el('span', 'side ' + t.side, t.side === 'sell' ? 'SELL' : 'BUY'));
+  top.append(who, el('b', pnlClass(t.net), money(t.net, state.currency, true)));
+  card.append(top);
+  card.append(row('Opened', t.openLabel || '—'), row('Closed', t.closeLabel || '—'));
+  card.append(row('Open price', price(t.openPrice)), row('Close price', price(t.closePrice)));
+  const pipsLine = row('Pips caught', pipsText(t.pips));
+  pipsLine.querySelector('b').className = t.pips == null ? '' : pnlClass(t.pips);
+  pipsLine.title = PIPS_TIP;
+  card.append(pipsLine, row('Time held', t.durationLabel || '—'));
+  const exit = el('div', 'ins-exit');
+  exit.append(el('span', 'k', 'Why it closed'), el('b', '', t.exit.label));
+  exit.append(el('p', 'note', t.exit.detail + (t.exit.raw ? ' (saved as "' + t.exit.raw + '")' : '')));
+  card.append(exit);
+  const follow = el('div', 'ins-follow');
+  follow.append(labelWithTip('Closed too soon?', 'After the trade closed, the site looks at the next 45 minutes of Crash 600 prices and checks whether price kept moving your way (missed pips) or reversed. It is only a look back, not a rule change.'));
+  follow.append(followChip(t.followup));
+  card.append(follow);
+  return card;
+}
+
+function briefLine(label, t) {
+  const c = el('div', 'stat-cell');
+  c.append(el('span', 'k', label));
+  if (!t) { c.append(el('b', '', '—')); return c; }
+  c.append(el('b', pnlClass(t.net), money(t.net, state.currency, true)));
+  c.append(el('span', 'note', (t.botName ? t.botName + ' · ' : '') + (t.pips == null ? '' : pipsText(t.pips) + ' pips · ') + t.closeLabel));
+  return c;
+}
+
+function renderInsights() {
+  const root = views.insights;
+  const data = state.insights;
+  clear(root);
+  const head = el('div', 'ov-head');
+  head.append(el('h1', '', 'Bot Insights'));
+  const refresh = refreshButton('Refresh insights', () => loadInsights({ force: true }));
+  head.append(refresh);
+  root.append(head);
+  root.append(el('p', 'note', 'Everything each bot has done, in plain words. Times are South Africa (SAST).'));
+
+  const pills = el('nav', 'bot-switch');
+  pills.setAttribute('aria-label', 'Choose a bot or all bots');
+  pills.append(el('span', 'bot-switch-label', 'Bot'));
+  const options = [{ id: 'all', name: 'All bots' }, ...((data?.bots) || (state.overview?.accounts || []).map((a) => ({ id: a.id, name: a.name })))];
+  for (const o of options) {
+    const b = el('button', 'cx-pill' + (o.id === state.insightsBot ? ' active' : ''), o.name);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', o.id === state.insightsBot ? 'true' : 'false');
+    b.addEventListener('click', () => {
+      if (o.id === state.insightsBot) return;
+      state.insightsBot = o.id;
+      state.insights = null;
+      renderInsights();
+      loadInsights().catch(() => {});
+    });
+    pills.append(b);
+  }
+  root.append(pills);
+
+  if (state.insightsError && !data) {
+    const box = el('div', 'state-box bad');
+    box.append(el('p', '', 'Could not load insights. ' + state.insightsError));
+    const retry = el('button', 'ghost', 'Try again');
+    retry.type = 'button';
+    retry.addEventListener('click', () => loadInsights().catch(() => {}));
+    box.append(retry);
+    root.append(box);
+    return;
+  }
+  if (!data) { root.append(el('p', 'empty', 'Loading insights…')); return; }
+
+  root.append(sectionTitle('Win stats'));
+  const grid = el('div', 'stat-cards two');
+  grid.append(statCard('Today', data.stats.today, 'South Africa time'), statCard('All time', data.stats.all));
+  root.append(grid);
+
+  const extra = el('div', 'stat-grid wide panel');
+  const avg = el('div', 'stat-cell');
+  avg.append(el('span', 'k', 'Average hold time'), el('b', '', data.avgHoldLabel || '—'));
+  extra.append(avg, briefLine('Best trade', data.best), briefLine('Worst trade', data.worst));
+  root.append(extra);
+
+  root.append(sectionTitle('Last 10 closed trades', 'Newest first. "Pips" is the price move in the trade’s favour. ' + PIPS_TIP));
+  if (!data.trades.length) {
+    root.append(el('p', 'empty', 'No closed trades yet for this selection.'));
+  } else {
+    const list = el('div', 'ins-trades');
+    for (const t of data.trades) list.append(insightsTradeCard(t));
+    root.append(list);
+    root.append(el('p', 'note', 'Too-soon check uses public Crash 600 prices for 45 minutes after each close. Bots on other symbols show "—".'));
+  }
+
+  root.append(sectionTitle('Why trades closed'));
+  if (!data.breakdown.length) {
+    root.append(el('p', 'empty', 'No exits to count yet.'));
+  } else {
+    const wrap = el('div', 'table-wrap');
+    const table = document.createElement('table');
+    table.className = 'ov-table ins-break';
+    table.innerHTML = '<thead><tr><th class="left">Exit reason</th><th>Trades</th><th>Win %</th><th>Net</th></tr></thead>';
+    const body = document.createElement('tbody');
+    for (const g of data.breakdown) {
+      const tr = document.createElement('tr');
+      const first = cell(g.label, true);
+      first.classList.remove('mono');
+      first.style.whiteSpace = 'normal';
+      first.title = g.detail;
+      tr.append(first, cell(String(g.count)), cell(percent(g.winRate)), cell(money(g.net, state.currency, true), false, pnlClass(g.net)));
+      body.append(tr);
+    }
+    table.append(body);
+    wrap.append(table);
+    root.append(wrap);
+  }
+
+  if (data.deriv) {
+    const d = data.deriv;
+    root.append(sectionTitle('Deriv bot: notices and skipped signals'));
+    const box = el('div', 'panel ins-notice');
+    box.append(el('span', 'k', 'Latest notice'));
+    box.append(el('b', '', d.error || d.notice || 'No notice right now.'));
+    if (d.updatedAt) box.append(el('p', 'note', 'From the last update ' + ago(Math.max(0, Math.round((Date.now() - Date.parse(d.updatedAt)) / 1000)))));
+    else box.append(el('p', 'note', 'The Deriv bot has not reported yet.'));
+    root.append(box);
+    const reasons = Array.from(new Set(d.rejections.map((r) => r.reason)));
+    const filterRow = el('div', 'row ins-filter');
+    const label = el('label', '', 'Show ');
+    const select = document.createElement('select');
+    for (const [value, text] of [['', 'All reasons'], ...reasons.map((r) => [r, r])]) {
+      const o = document.createElement('option');
+      o.value = value; o.textContent = text;
+      select.append(o);
+    }
+    select.value = reasons.includes(state.rejFilter) ? state.rejFilter : '';
+    label.append(select);
+    filterRow.append(label);
+    root.append(filterRow);
+    const listBox = el('div', 'ins-rejections');
+    const paint = () => {
+      clear(listBox);
+      state.rejFilter = select.value;
+      const rows = d.rejections.filter((r) => !select.value || r.reason === select.value);
+      if (!rows.length) { listBox.append(el('p', 'empty', d.rejections.length ? 'None with that reason.' : 'No skipped signals recorded yet. The bot notes one only when the stochastic says "sell" but another rule says no.')); return; }
+      for (const r of rows) {
+        const item = el('div', 'ins-rej');
+        item.append(el('span', 'k', r.atLabel), el('b', '', r.reason), el('p', 'note', r.text));
+        listBox.append(item);
+      }
+    };
+    select.addEventListener('change', paint);
+    paint();
+    root.append(listBox);
+    root.append(el('p', 'note', 'The last 20 are kept. A signal is logged at most once per 5-minute bar and reason.'));
+  }
+}
+
+async function loadInsights(options = {}) {
+  if (state.insightsBusy) return;
+  state.insightsBusy = true;
+  try {
+    const next = await api('/api/insights?bot=' + encodeURIComponent(state.insightsBot));
+    state.insightsError = '';
+    const changed = JSON.stringify(next) !== JSON.stringify(state.insights);
+    state.insights = next;
+    if ((changed || options.force) && !views.insights.hidden) renderInsights();
+  } catch (error) {
+    state.insightsError = error.message || 'Try again.';
+    if (!views.insights.hidden && !state.insights) renderInsights();
+    throw error;
+  } finally {
+    state.insightsBusy = false;
   }
 }
 
@@ -1041,6 +1426,11 @@ function startPolling() {
     if (document.hidden || !state.user) return;
     loadDashboard().catch(() => {});
     if (!views.dashboard.hidden) loadOverview().catch(() => {});
+    if (!views.insights.hidden) {
+      const waiting = state.insights?.trades?.some((t) => t.followup?.status === 'pending');
+      state.insightsTick = (state.insightsTick || 0) + 1;
+      if (waiting || state.insightsTick % 3 === 0) loadInsights().catch(() => {});
+    }
     if (!views.history.hidden) loadHistory().catch(() => {});
   }, 5000);
 }
@@ -1119,6 +1509,18 @@ async function renderCharts() {
   stoBtn.type = 'button';
   const tools = el('div', 'cx-tools');
   tools.append(tfRow, emaBtn, stoBtn);
+  const legend = el('div', 'cx-legend');
+  legend.setAttribute('aria-label', 'EMA legend');
+  const legendVals = {};
+  for (const period of [10, 14, 50]) {
+    const item = el('span', 'cx-legend-item');
+    const sw = el('i', 'cx-swatch');
+    sw.style.background = EMA_COLORS[period];
+    const val = el('b', '', '');
+    item.append(sw, document.createTextNode('EMA ' + period + ' '), val);
+    legend.append(item);
+    legendVals[period] = val;
+  }
 
   const head = el('div', 'cx-head');
   const title = el('div', 'cx-title');
@@ -1134,7 +1536,7 @@ async function renderCharts() {
   const note = el('p', 'note cx-note', '');
   note.hidden = true;
   const foot = el('p', 'note cx-foot', '');
-  panel.append(botRow, tools, head, mainBox, stochLabel, stochBox, note, foot);
+  panel.append(botRow, tools, legend, head, mainBox, stochLabel, stochBox, note, foot);
   root.append(panel);
   const acct = buildAccountPanel(root);
 
@@ -1173,7 +1575,7 @@ async function renderCharts() {
   link(main, stoch);
   link(stoch, main);
 
-  const ctx = { main, stoch, candle, emaSeries, kSeries, key: '', lastTime: 0, lines: [], tradeLines: [], tradeSig: '', lastBar: null, els: { symbolEl, priceEl, ohlcEl, note, foot, mainBox, stochBox, stochLabel, refreshBtn }, acct };
+  const ctx = { main, stoch, candle, emaSeries, kSeries, key: '', lastTime: 0, lines: [], tradeLines: [], tradeSig: '', lastBar: null, els: { legend, legendVals, symbolEl, priceEl, ohlcEl, note, foot, mainBox, stochBox, stochLabel, refreshBtn }, acct };
   chartState.ctx = ctx;
   const ohlcText = (bar) => 'O ' + chartPrice(bar.open) + '  H ' + chartPrice(bar.high) + '  L ' + chartPrice(bar.low) + '  C ' + chartPrice(bar.close);
   main.subscribeCrosshairMove((param) => {
@@ -1184,6 +1586,7 @@ async function renderCharts() {
 
   const applyToggles = () => {
     for (const s of Object.values(emaSeries)) s.applyOptions({ visible: chartState.showEma });
+    legend.hidden = !chartState.showEma;
     stochBox.hidden = !chartState.showStoch;
     stochLabel.hidden = !chartState.showStoch;
   };
@@ -1288,7 +1691,8 @@ function buildAccountPanel(root) {
     try {
       const result = await api(path, { method: 'POST', body: JSON.stringify({ ...body, botId: 'crash600-deriv', confirm: true }) });
       parts.tradeMsg.className = 'cx-trade-msg ok';
-      parts.tradeMsg.textContent = result.message || (result.closing != null ? 'Closing ' + result.closing + ' trade' + (result.closing === 1 ? '' : 's') + '…' : 'Done.');
+      const stamp = new Date().toLocaleTimeString('en-GB', { timeZone: 'Africa/Johannesburg', hour12: false }) + ' SAST';
+      parts.tradeMsg.textContent = '✓ ' + (result.message || (result.closing != null ? 'Closing ' + result.closing + ' trade' + (result.closing === 1 ? '' : 's') + '…' : 'Done.')) + ' (' + stamp + ')';
     } catch (error) {
       parts.tradeMsg.className = 'cx-trade-msg bad';
       parts.tradeMsg.textContent = error.message || 'That did not work.';
@@ -1506,7 +1910,11 @@ function applyChart(ctx, data) {
   setOrUpdate(ctx.candle, pick(candles));
   for (const period of [10, 14, 50]) {
     const pts = (data.indicators.ema[period] || []).map((p) => ({ time: shiftTime(p.time), value: p.value }));
-    setOrUpdate(ctx.emaSeries[period], pick(pts));
+    // EMAs are recomputed from the candles on screen each time, so redraw the
+    // whole (small) line: live candles and Refresh always show the current values.
+    ctx.emaSeries[period].setData(pts);
+    const lastPt = pts[pts.length - 1];
+    ctx.els.legendVals[period].textContent = lastPt ? chartPrice(lastPt.value) : '—';
   }
   const kpts = (data.indicators.stoch || []).map((p) => ({ time: shiftTime(p.time), value: p.value }));
   setOrUpdate(ctx.kSeries, pick(kpts));
@@ -1590,6 +1998,7 @@ function applyChart(ctx, data) {
   bits.push(data.trades.length + ' closed trade' + (data.trades.length === 1 ? '' : 's') + ' on screen');
   bits.push(data.positions.length ? data.positions.length + ' open' : 'no open trade');
   bits.push('prices from Deriv, refreshed every few seconds');
+  bits.push('chart times are in your device time zone (' + (Intl.DateTimeFormat().resolvedOptions().timeZone || 'local') + '); trade lists use SAST');
   foot.textContent = bits.join(' · ');
 }
 
@@ -1610,6 +2019,13 @@ function route() {
   if (hash.startsWith('#/history')) {
     showView('history');
     loadHistory().catch((error) => views.history.append(el('p', 'form-error', error.message)));
+    return;
+  }
+  if (hash.startsWith('#/insights')) {
+    showView('insights');
+    if (state.insights) renderInsights();
+    loadInsights({ force: true }).catch(() => {});
+    if (!state.overview) loadOverview().catch(() => {});
     return;
   }
   if (hash.startsWith('#/settings')) {

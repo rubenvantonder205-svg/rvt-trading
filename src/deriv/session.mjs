@@ -300,6 +300,8 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
 
   // Log only when the M5 stochastic sell signal is present but no trade opens,
   // at most once per closed bar and reason.
+  const REJECTION_KEEP = 20;
+  const rejections = [];
   let lastRejectLog = '';
   function logRejected(reason) {
     if (kind !== 'crash') return;
@@ -309,6 +311,10 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
     if (key === lastRejectLog) return;
     lastRejectLog = key;
     console.log('deriv bot: sell signal rejected (' + reason + ') bar ' + m5[m5.length - 1].epoch);
+    // Keep the last 20 for the website. They ride along with the state and
+    // heartbeat the bot already saves, so this adds no database writes.
+    rejections.push({ at: new Date(nowMs()).toISOString(), reason: String(reason).slice(0, 80), bar: m5[m5.length - 1].epoch });
+    if (rejections.length > REJECTION_KEEP) rejections.splice(0, rejections.length - REJECTION_KEEP);
   }
 
   function considerEntry() {
@@ -1004,6 +1010,9 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
           if (row && row.contractId != null) manual.set(Number(row.contractId), { ...row, closing: false });
         }
       }
+      if (Array.isArray(saved.rejections)) {
+        rejections.push(...saved.rejections.filter((row) => row && row.reason && row.at).slice(-REJECTION_KEEP));
+      }
       if (Array.isArray(saved.recorded)) {
         recordedDeals.push(...saved.recorded.filter((row) => row && row.positionId));
       }
@@ -1017,6 +1026,7 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
         spike,
         manual: Array.from(manual.values()),
         recorded: recordedDeals.slice(-50),
+        rejections: rejections.slice(-REJECTION_KEEP),
       };
     },
     requestManualOpen,
@@ -1215,6 +1225,7 @@ export function createSession({ cfg = DEFAULTS, now = () => new Date(), symbolNa
           positions,
           error: fatal,
           notice: notice || null,
+          rejections: rejections.slice(-REJECTION_KEEP),
           idle: false,
           virtual,
         },

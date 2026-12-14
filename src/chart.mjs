@@ -5,13 +5,15 @@
 
 import { ema, stochasticK } from './deriv/indicators.mjs';
 import { pipsCaught } from './pips.mjs';
+import { DEFAULTS as STRATEGY } from './deriv/strategy.mjs';
 
 export const PUBLIC_WS = 'wss://api.derivws.com/trading/v1/options/ws/public';
 
 export const TIMEFRAMES = Object.freeze({ M1: 60, M5: 300, M15: 900, H1: 3600 });
 export const DEFAULT_TF = 'M5';
 export const CANDLE_COUNT = 300;
-export const EMA_PERIODS = Object.freeze([10, 14, 50]);
+// The bot's own EMA periods, so the chart can never drift from the strategy.
+export const EMA_PERIODS = Object.freeze([STRATEGY.emaFast, STRATEGY.emaMid, STRATEGY.emaSlow]);
 const CACHE_MS = 3000;
 const MAX_TRADES = 150;
 

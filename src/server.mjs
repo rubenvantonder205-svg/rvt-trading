@@ -14,6 +14,7 @@ import {
   findBotByKey,
   findUserByEmail,
   getBot,
+  getFollowups,
   getHeartbeat,
   getSession,
   hashPassword,
@@ -23,6 +24,7 @@ import {
   listTrades,
   openDatabase,
   regenerateBotKey,
+  saveFollowup,
   saveHeartbeat,
   setBotEnabled,
   touchSession,
@@ -36,6 +38,8 @@ import { startKeepAlive } from './keep-alive.mjs';
 import { chartPayload, createCandleSource } from './chart.mjs';
 import { overviewPayload } from './overview.mjs';
 import { pipsCaught } from './pips.mjs';
+import { createFollowupService } from './followup.mjs';
+import { insightsPayload } from './insights-page.mjs';
 import { buildReport, formatDuration, formatJhb, jhbDate } from './stats.mjs';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -43,6 +47,7 @@ const publicDir = path.join(rootDir, 'public');
 const eaPath = path.join(rootDir, 'ea', 'Crash 600 V2.00 Web.mq5');
 const OFFLINE_MS = 120_000;
 const candleSource = createCandleSource();
+const followups = createFollowupService({ store: { get: getFollowups, save: saveFollowup } });
 const MANUAL_BOT_ID = 'crash600-deriv';
 let derivBot = null;
 
@@ -881,6 +886,20 @@ async function handle(req, res) {
       fresh: url.searchParams.get('fresh') === '1',
       offlineMs: OFFLINE_MS,
     }));
+    return;
+  }
+
+  if (method === 'GET' && pathname === '/api/insights') {
+    if (!await requireUser(req, res)) return;
+    const bots = await listBots();
+    const wanted = (url.searchParams.get('bot') || 'all').trim();
+    if (wanted !== 'all' && !bots.some((b) => b.id === wanted)) {
+      sendJson(res, 404, { error: 'That bot was not found.' });
+      return;
+    }
+    const heartbeats = new Map();
+    for (const bot of bots) heartbeats.set(bot.id, await getHeartbeat(bot.id));
+    sendJson(res, 200, await insightsPayload({ bots, botId: wanted, trades: await listTrades('all'), heartbeats, followups }));
     return;
   }
 

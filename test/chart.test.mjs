@@ -193,3 +193,34 @@ test('fresh refresh bypasses the short candle cache but still shares requests', 
   await source.get('CRASH600', 300, { fresh: true });
   assert.equal(calls, 2, 'rapid repeat refreshes within 1s reuse the last fetch');
 });
+
+test('chart EMAs are the strategy EMAs: same function, same periods, same values', async () => {
+  const { ema } = await import('../src/deriv/indicators.mjs');
+  const { DEFAULTS } = await import('../src/deriv/strategy.mjs');
+  const { EMA_PERIODS } = await import('../src/chart.mjs');
+  assert.deepEqual([...EMA_PERIODS], [DEFAULTS.emaFast, DEFAULTS.emaMid, DEFAULTS.emaSlow]);
+  assert.deepEqual([...EMA_PERIODS], [10, 14, 50]);
+  const list = candles(120).map((c, i) => ({ ...c, close: c.close + Math.sin(i / 3) * 4 }));
+  const ind = buildIndicators(list);
+  const closes = list.map((c) => c.close);
+  for (const period of EMA_PERIODS) {
+    const expected = ema(closes, period);
+    const shown = ind.ema[period];
+    const filled = expected.map((value, i) => ({ time: list[i].time, value })).filter((p) => p.value != null);
+    assert.equal(shown.length, filled.length);
+    shown.forEach((p, i) => {
+      assert.equal(p.time, filled[i].time);
+      assert.equal(p.value, filled[i].value, 'EMA ' + period + ' at ' + p.time);
+    });
+  }
+  // the strategy imports that same ema()
+  const source = (await import('node:fs')).readFileSync(new URL('../src/deriv/strategy.mjs', import.meta.url), 'utf8');
+  assert.match(source, /import \{[^}]*\bema\b[^}]*\} from '\.\/indicators\.mjs'/);
+  // a new live candle moves the last EMA the way the strategy formula says
+  const next = [...list, { ...list[list.length - 1], time: list[list.length - 1].time + 300, close: list[list.length - 1].close + 25 }];
+  const grown = buildIndicators(next).ema[10];
+  const last = grown[grown.length - 1].value;
+  const k = 2 / 11;
+  const prev = ind.ema[10][ind.ema[10].length - 1].value;
+  assert.ok(Math.abs(last - (next[next.length - 1].close * k + prev * (1 - k))) < 1e-9);
+});

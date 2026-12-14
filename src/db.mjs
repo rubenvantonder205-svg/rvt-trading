@@ -74,6 +74,11 @@ CREATE TABLE IF NOT EXISTS bot_state (
   body TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS trade_followups (
+  deal_ticket TEXT PRIMARY KEY,
+  body TEXT NOT NULL,
+  computed_at TEXT NOT NULL
+);
 `;
 
 const SEEDED_BOTS = [
@@ -414,6 +419,25 @@ export async function insertTrade(trade) {
     ]
   );
   return result.rowsAffected > 0;
+}
+
+export async function getFollowups(tickets) {
+  const out = new Map();
+  const list = (Array.isArray(tickets) ? tickets : []).map(String).slice(0, 50);
+  if (!list.length) return out;
+  const rows = await many(`SELECT deal_ticket, body FROM trade_followups WHERE deal_ticket IN (${list.map(() => '?').join(',')})`, list);
+  for (const row of rows) {
+    try { out.set(row.deal_ticket, JSON.parse(row.body)); } catch { /* ignore a bad row */ }
+  }
+  return out;
+}
+
+export async function saveFollowup(ticket, body) {
+  await run(
+    `INSERT INTO trade_followups(deal_ticket, body, computed_at) VALUES(?, ?, ?)
+     ON CONFLICT(deal_ticket) DO UPDATE SET body = excluded.body, computed_at = excluded.computed_at`,
+    [String(ticket), JSON.stringify(body), new Date().toISOString()]
+  );
 }
 
 export async function listTrades(botId) {
