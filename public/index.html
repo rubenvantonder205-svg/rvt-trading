@@ -6,55 +6,22 @@
   <meta name="theme-color" content="#000000">
   <meta name="robots" content="noindex, nofollow">
   <title>{{BRAND_NAME}}</title>
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="preload" as="image" href="/brand/loading-monogram.webp" type="image/webp">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body data-brand-name="{{BRAND_NAME}}" data-brand-short="{{BRAND_SHORT}}" data-brand-tagline="{{BRAND_TAGLINE}}" data-brand-logo="{{BRAND_LOGO}}">
-  <canvas id="bg-chart" aria-hidden="true"></canvas>
   <div id="loader" role="status" aria-live="polite" aria-label="Loading">
     <div class="loader-card">
-      <img class="loader-mark" src="{{BRAND_LOGO}}" alt="">
-      <p class="loader-name">{{BRAND_NAME}}</p>
-      <svg class="chart" viewBox="0 0 360 200" aria-hidden="true">
-        <g class="grid" stroke="#161616" stroke-width="1">
-          <path d="M16 40 H344 M16 80 H344 M16 120 H344 M16 160 H344"/>
-        </g>
-        <path d="M16 168 H344" stroke="#242424" stroke-width="1.5"/>
-        <g class="candle c1">
-          <line x1="48" y1="108" x2="48" y2="156" stroke="#3DFF8A" stroke-width="2"/>
-          <rect x="41" y="118" width="14" height="28" rx="1.5" fill="#3DFF8A"/>
-        </g>
-        <g class="candle c2">
-          <line x1="96" y1="96" x2="96" y2="150" stroke="#FF4D6A" stroke-width="2"/>
-          <rect x="89" y="104" width="14" height="30" rx="1.5" fill="#FF4D6A"/>
-        </g>
-        <g class="candle c3">
-          <line x1="144" y1="90" x2="144" y2="142" stroke="#3DFF8A" stroke-width="2"/>
-          <rect x="137" y="98" width="14" height="28" rx="1.5" fill="#3DFF8A"/>
-        </g>
-        <g class="candle c4">
-          <line x1="192" y1="102" x2="192" y2="148" stroke="#FF4D6A" stroke-width="2"/>
-          <rect x="185" y="110" width="14" height="24" rx="1.5" fill="#FF4D6A"/>
-        </g>
-        <g class="candle c5">
-          <line x1="240" y1="78" x2="240" y2="140" stroke="#3DFF8A" stroke-width="2"/>
-          <rect x="233" y="90" width="14" height="34" rx="1.5" fill="#3DFF8A"/>
-        </g>
-        <g class="candle c6 spike">
-          <line x1="288" y1="28" x2="288" y2="132" stroke="#3DFF8A" stroke-width="2.4"/>
-          <rect x="280" y="78" width="16" height="40" rx="1.5" fill="#3DFF8A"/>
-          <path d="M288 12 L293.5 26 H282.5 Z" fill="#3DFF8A"/>
-        </g>
-        <g class="candle c7">
-          <line x1="332" y1="70" x2="332" y2="118" stroke="#FF4D6A" stroke-width="2"/>
-          <rect x="325" y="78" width="14" height="26" rx="1.5" fill="#FF4D6A"/>
-        </g>
-        <path class="trace" d="M48 132 L96 119 L144 112 L192 122 L240 107 L288 78 L332 91" fill="none" stroke="#3DFF8A" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-        <circle class="live-dot" cx="332" cy="91" r="3.5" fill="#3DFF8A"/>
-      </svg>
+      <div class="loader-logo">
+        <img src="/brand/loading-monogram.webp" alt="{{BRAND_NAME}}" width="300" height="300" decoding="async">
+        <span class="loader-shine" aria-hidden="true"></span>
+      </div>
       <p class="loader-status">Opening your desk</p>
       <div class="loader-bar" aria-hidden="true"><span></span></div>
     </div>
@@ -62,7 +29,7 @@
 
   <div id="app" hidden>
     <section id="view-auth" class="auth" hidden>
-      <img src="{{BRAND_LOGO}}" alt="" width="56" height="56">
+      <img class="auth-logo" src="/brand/loading-monogram.webp" alt="{{BRAND_NAME}}" width="132" height="132">
       <p class="eyebrow">{{BRAND_NAME}}</p>
       <h1 id="auth-title">Create your login</h1>
       <p id="auth-lead" class="muted">This desk is private. You only do this once. After that, sign in with the same email and password.</p>

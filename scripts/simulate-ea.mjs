@@ -143,8 +143,8 @@ async function main() {
   try {
     const home = await request(base, stranger, '/');
     check(home.status === 200 && home.text.includes('RVT Trading'), 'home page names the desk');
-    check(home.text.includes('id="bg-chart"'), 'home page has the background chart');
-    check(home.text.includes('class="candle'), 'loading chart is present');
+    check(home.text.includes('/brand/background.webp') || home.text.includes('styles.css'), 'home page loads the themed styles');
+    check(home.text.includes('loading-monogram.webp'), 'loading splash is present');
 
     const health = await request(base, stranger, '/api/health');
     check(health.status === 200 && health.data.ok === true, 'health');

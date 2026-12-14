@@ -648,7 +648,8 @@ function servePublic(res, pathname) {
     sendText(res, 200, html, TYPES['.html']);
     return;
   }
-  const extra = pathname.startsWith('/vendor/') ? { 'cache-control': 'public, max-age=86400' } : {};
+  const cacheable = pathname.startsWith('/vendor/') || pathname.startsWith('/brand/') || /^\/(favicon|apple-touch-icon|icon-)/.test(pathname);
+  const extra = cacheable ? { 'cache-control': 'public, max-age=86400' } : {};
   sendText(res, 200, body, TYPES[ext] || 'application/octet-stream', extra);
 }
 

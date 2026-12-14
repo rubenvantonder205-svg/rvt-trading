@@ -56,6 +56,24 @@ function el(tag, className, text) {
   return node;
 }
 
+const DERIV_BADGE = '/brand/deriv-bot-badge.webp';
+// The Deriv bot's badge. Other bots have none.
+function botBadge(id, size = '') {
+  if (id !== 'crash600-deriv') return null;
+  const img = el('img', 'bot-badge' + (size ? ' ' + size : ''));
+  img.src = DERIV_BADGE;
+  img.alt = 'Crash 600 Deriv bot badge';
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  return img;
+}
+
+function withBadge(node, id, size) {
+  const badge = botBadge(id, size);
+  if (badge) node.prepend(badge);
+  return node;
+}
+
 function clear(node) {
   node.replaceChildren();
 }
@@ -310,7 +328,7 @@ function renderDashboard() {
   renderWinStats(root);
   renderOverview(root);
 
-  root.append(el('p', 'note', 'Times are South Africa (Johannesburg). The moving candles behind the page are decoration, not your live chart.'));
+  root.append(el('p', 'note', 'Times are South Africa (Johannesburg). The picture behind the page is decoration, not your live chart.'));
 }
 
 const PIPS_TIP = "Pips = price move in the trade's favour, in index points (1 pip = 1.00 of price). Sell: open price − current/close price. Buy: current/close price − open price.";
@@ -417,7 +435,7 @@ function renderOverview(root) {
   for (const a of ov.accounts || []) {
     const card = el('article', `ov-bot${a.online ? '' : ' dim'}`);
     const top = el('div', 'ov-bot-top');
-    top.append(el('strong', '', a.name));
+    top.append(withBadge(el('strong', 'bot-name', a.name), a.id, 'sm'));
     top.append(el('span', `ov-status ${a.online ? 'on' : 'off'}`, a.hasHeartbeat ? (a.online ? 'Live' : 'Offline') : 'No data'));
     card.append(top);
     card.append(el('p', 'note', `${a.broker} · ${a.symbol}${a.kind === 'deriv' ? ' · Deriv demo' : ' · MT5'}`));
@@ -585,7 +603,7 @@ function renderBotSwitch(root) {
   bar.setAttribute('aria-label', 'Choose a bot');
   bar.append(el('span', 'bot-switch-label', 'Bot'));
   for (const a of accounts) {
-    const b = el('button', 'cx-pill' + (a.id === state.botId ? ' active' : ''), a.name);
+    const b = withBadge(el('button', 'cx-pill' + (a.id === state.botId ? ' active' : ''), a.name), a.id, 'sm');
     b.type = 'button';
     b.setAttribute('aria-pressed', a.id === state.botId ? 'true' : 'false');
     b.addEventListener('click', () => {
@@ -619,7 +637,7 @@ function renderTerminal(root) {
   const box = el('section', 'term' + (a && a.online ? ' live' : ' idle'));
   const head = el('div', 'term-head');
   const left = el('div', 'term-title');
-  left.append(el('span', 'term-dot'), el('strong', '', a ? a.name : (state.dash?.bot?.name || 'Account')));
+  left.append(el('span', 'term-dot'), withBadge(el('strong', 'bot-name', a ? a.name : (state.dash?.bot?.name || 'Account')), a?.id, 'sm'));
   const status = !a ? 'Loading…' : (!a.hasHeartbeat ? 'No data yet' : (a.online ? 'LIVE · ' + ago(a.ageSeconds) : 'OFFLINE · last seen ' + ago(a.ageSeconds)));
   head.append(left, el('span', 'term-status', status));
   box.append(head);
@@ -654,9 +672,9 @@ function renderTerminal(root) {
   root.append(box);
 }
 
-function statCard(title, s, subtitle) {
+function statCard(title, s, subtitle, botId) {
   const card = el('article', 'stat-card');
-  card.append(el('strong', 'stat-title', title));
+  card.append(withBadge(el('strong', 'stat-title bot-name', title), botId, 'sm'));
   if (subtitle) card.append(el('p', 'note', subtitle));
   if (!s || !s.trades) {
     card.append(el('p', 'empty', 'No closed trades yet.'));
@@ -716,7 +734,7 @@ function renderWinStats(root, ov = state.overview) {
   const sub = range === 'today' ? 'Today (South Africa time)' : 'All time';
   const grid = el('div', 'stat-cards');
   grid.append(statCard('All bots combined', ov.stats.all[range], sub));
-  for (const a of ov.accounts || []) grid.append(statCard(a.name, ov.stats.bots[a.id]?.[range], sub));
+  for (const a of ov.accounts || []) grid.append(statCard(a.name, ov.stats.bots[a.id]?.[range], sub, a.id));
   root.append(grid);
   root.append(el('p', 'note', 'A win is a trade that made money, a loss lost money, breakeven is exactly zero. Details per bot are on the Insights page.'));
 }
@@ -736,7 +754,7 @@ function insightsTradeCard(t) {
   const card = el('article', 'ins-trade');
   const top = el('div', 'trade-top');
   const who = el('div', 'ins-who');
-  who.append(el('strong', '', t.botName || t.botId), el('span', 'side ' + t.side, t.side === 'sell' ? 'SELL' : 'BUY'));
+  who.append(withBadge(el('strong', 'bot-name', t.botName || t.botId), t.botId, 'sm'), el('span', 'side ' + t.side, t.side === 'sell' ? 'SELL' : 'BUY'));
   top.append(who, el('b', pnlClass(t.net), money(t.net, state.currency, true)));
   card.append(top);
   card.append(row('Opened', t.openLabel || '—'), row('Closed', t.closeLabel || '—'));
@@ -781,7 +799,7 @@ function renderInsights() {
   pills.append(el('span', 'bot-switch-label', 'Bot'));
   const options = [{ id: 'all', name: 'All bots' }, ...((data?.bots) || (state.overview?.accounts || []).map((a) => ({ id: a.id, name: a.name })))];
   for (const o of options) {
-    const b = el('button', 'cx-pill' + (o.id === state.insightsBot ? ' active' : ''), o.name);
+    const b = withBadge(el('button', 'cx-pill' + (o.id === state.insightsBot ? ' active' : ''), o.name), o.id, 'sm');
     b.type = 'button';
     b.setAttribute('aria-pressed', o.id === state.insightsBot ? 'true' : 'false');
     b.addEventListener('click', () => {
@@ -1350,7 +1368,7 @@ function renderBots(bots) {
     const mark = el('div', 'bot-mark');
     mark.innerHTML = ICONS[status.kind === 'on' ? 'check' : status.kind === 'off' ? 'cross' : 'offline'];
     const copy = el('div', 'bot-copy');
-    copy.append(el('h2', '', bot.name));
+    copy.append(withBadge(el('h2', 'bot-name', bot.name), bot.id, 'lg'));
     copy.append(el('p', 'note', `${bot.broker} · ${bot.symbol}`));
     copy.append(el('p', 'meta', `Magic ${bot.magic} · id ${bot.id}`));
     copy.append(el('p', '', status.title));
@@ -1478,7 +1496,7 @@ async function renderCharts() {
   const panel = el('section', 'panel cx-panel');
   const botRow = el('div', 'cx-pills');
   for (const bot of bots) {
-    const b = el('button', 'cx-pill' + (bot.id === state.botId ? ' active' : ''), bot.name);
+    const b = withBadge(el('button', 'cx-pill' + (bot.id === state.botId ? ' active' : ''), bot.name), bot.id, 'sm');
     b.type = 'button';
     b.addEventListener('click', () => { selectBot(bot.id); renderCharts().catch(() => {}); });
     botRow.append(b);
@@ -1543,7 +1561,7 @@ async function renderCharts() {
   const LW = window.LightweightCharts;
   const base = {
     autoSize: true,
-    layout: { background: { type: 'solid', color: 'transparent' }, textColor: '#a1a1aa', fontFamily: 'JetBrains Mono, ui-monospace, monospace', fontSize: 11 },
+    layout: { background: { type: 'solid', color: 'transparent' }, textColor: '#d3cebd', fontFamily: 'JetBrains Mono, ui-monospace, monospace', fontSize: 11 },
     grid: { vertLines: { color: '#141414' }, horzLines: { color: '#141414' } },
     rightPriceScale: { borderColor: '#242424', minimumWidth: 74 },
     timeScale: { borderColor: '#242424', timeVisible: true, secondsVisible: false, rightOffset: 6 },
@@ -2154,169 +2172,51 @@ document.getElementById('chip').addEventListener('click', () => { location.hash 
 document.querySelectorAll('[data-open-chat]').forEach((node) => node.addEventListener('click', openChat));
 window.addEventListener('hashchange', route);
 
+function hideLoader() {
+  if (hideLoader.done) return;
+  hideLoader.done = true;
+  loader.classList.add('done');
+  setTimeout(() => { loader.style.display = 'none'; }, 380);
+}
+
 async function boot() {
   const started = performance.now();
-  const session = await api('/api/session');
-  state.chatEnabled = session.chatEnabled;
-  if (session.user) {
-    state.user = session.user;
-    state.needsSetup = false;
-    showShell();
-    await loadDashboard();
-    startPolling();
-    route();
-  } else {
-    showAuth(session.needsSetup);
+  const params = new URLSearchParams(location.search);
+  const holdLoader = params.has('holdloader');
+  // Never stuck on the splash: whatever happens, it leaves after 6 seconds.
+  if (!holdLoader) setTimeout(hideLoader, 6000);
+  try {
+    const session = await api('/api/session');
+    state.chatEnabled = session.chatEnabled;
+    if (session.user) {
+      state.user = session.user;
+      state.needsSetup = false;
+      showShell();
+      try {
+        await loadDashboard();
+      } catch { /* the dashboard shows its own error and retries */ }
+      startPolling();
+      route();
+    } else {
+      showAuth(session.needsSetup);
+    }
+  } catch (error) {
+    showAuth(false);
+    const box = document.getElementById('auth-error');
+    box.textContent = 'Could not reach the server. Check your connection and refresh the page.';
+    box.hidden = false;
   }
   app.hidden = false;
+  if (holdLoader) return;
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const minShow = reduce ? 300 : 1300;
-  const params = new URLSearchParams(location.search);
-  if (params.has('holdloader')) return;
+  const minShow = reduce ? 300 : 1100;
   const wait = Math.max(0, minShow - (performance.now() - started));
-  setTimeout(() => {
-    loader.classList.add('done');
-    setTimeout(() => { loader.style.display = 'none'; }, 380);
-  }, wait);
+  setTimeout(hideLoader, wait);
 }
-
-function startBackground() {
-  const canvas = document.getElementById('bg-chart');
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let width = 0;
-  let height = 0;
-  let candles = [];
-  let offset = 0;
-  let raf = 0;
-  let last = 0;
-  const spacing = 26;
-
-  function makeCandle(x) {
-    const bull = Math.random() < 0.5;
-    const spike = Math.random() < 0.07;
-    return {
-      x,
-      bull,
-      body: 16 + Math.random() * (spike ? 86 : 58),
-      upper: 8 + Math.random() * (spike ? 70 : 26),
-      lower: 6 + Math.random() * 22,
-      y: 0.16 + Math.random() * 0.68,
-    };
-  }
-
-  function layout() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    width = window.innerWidth;
-    height = window.innerHeight;
-    canvas.width = Math.max(1, Math.floor(width * dpr));
-    canvas.height = Math.max(1, Math.floor(height * dpr));
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const count = Math.ceil(width / spacing) + 8;
-    candles = [];
-    for (let i = 0; i < count; i += 1) candles.push(makeCandle(i * spacing));
-    offset = 0;
-  }
-
-  function draw() {
-    ctx.clearRect(0, 0, width, height);
-    ctx.strokeStyle = 'rgba(255,255,255,0.045)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    const grid = 64;
-    const drift = motion.matches ? 0 : offset * 0.25;
-    for (let y = grid; y < height; y += grid) {
-      ctx.moveTo(0, y + 0.5);
-      ctx.lineTo(width, y + 0.5);
-    }
-    const start = -((drift % grid) + grid);
-    for (let x = start; x < width; x += grid) {
-      ctx.moveTo(x + 0.5, 0);
-      ctx.lineTo(x + 0.5, height);
-    }
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.lineWidth = 1.4;
-    ctx.strokeStyle = 'rgba(61,255,138,0.22)';
-    candles.forEach((candle, index) => {
-      const x = candle.x - offset;
-      const y = candle.y * height;
-      if (index === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-
-    for (const candle of candles) {
-      const x = candle.x - offset;
-      if (x < -30 || x > width + 30) continue;
-      const mid = candle.y * height;
-      const color = candle.bull ? '61,255,138' : '255,77,106';
-      const alpha = candle.body > 70 ? 0.34 : 0.2;
-      ctx.strokeStyle = `rgba(${color},${alpha})`;
-      ctx.fillStyle = `rgba(${color},${alpha})`;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(x, mid - candle.body / 2 - candle.upper);
-      ctx.lineTo(x, mid + candle.body / 2 + candle.lower);
-      ctx.stroke();
-      ctx.fillRect(x - 4.5, mid - candle.body / 2, 9, candle.body);
-    }
-  }
-
-  function recycle() {
-    let maxX = 0;
-    for (const candle of candles) if (candle.x > maxX) maxX = candle.x;
-    for (const candle of candles) {
-      if (candle.x - offset >= -spacing) continue;
-      const fresh = makeCandle(maxX + spacing);
-      candle.x = fresh.x;
-      candle.bull = fresh.bull;
-      candle.body = fresh.body;
-      candle.upper = fresh.upper;
-      candle.lower = fresh.lower;
-      candle.y = fresh.y;
-      maxX = candle.x;
-    }
-  }
-
-  function frame(now) {
-    if (!last) last = now;
-    const dt = Math.min(0.05, (now - last) / 1000);
-    last = now;
-    offset += 22 * dt;
-    recycle();
-    draw();
-    if (!motion.matches && !document.hidden) raf = requestAnimationFrame(frame);
-  }
-
-  function run() {
-    cancelAnimationFrame(raf);
-    last = 0;
-    layout();
-    draw();
-    if (!motion.matches) raf = requestAnimationFrame(frame);
-  }
-
-  run();
-  window.addEventListener('resize', run);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      cancelAnimationFrame(raf);
-      return;
-    }
-    if (!motion.matches) {
-      last = 0;
-      raf = requestAnimationFrame(frame);
-    }
-  });
-  motion.addEventListener?.('change', run);
-}
-
-startBackground();
 
 boot().catch(() => {
   const status = document.querySelector('.loader-status');
   if (status) status.textContent = 'The page could not start. Refresh and try again.';
+  app.hidden = false;
+  setTimeout(hideLoader, 1500);
 });
