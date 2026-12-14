@@ -8,7 +8,7 @@
 
 import { clampStopLoss, computeStop, stopLossCurrency } from './strategy.mjs';
 
-export const GRANULARITY = Object.freeze({ M5: 300, H1: 3600, H4: 14400 });
+export const GRANULARITY = Object.freeze({ M5: 300, H1: 3600, H4: 14400, D1: 86400 });
 export const CANDLE_COUNT = 250;
 
 export function resolveCrash600(symbols) {

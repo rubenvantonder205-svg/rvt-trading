@@ -38,8 +38,11 @@ export function bucketEpoch(epochSec, granularity) {
   return Math.floor(epochSec / granularity) * granularity;
 }
 
-export function createBook() {
+export function createBook(granularities) {
   const map = new Map();
+  const tickGranularities = Array.isArray(granularities) && granularities.length
+    ? granularities.slice()
+    : [300, 3600, 14400];
 
   function list(granularity) {
     return map.get(granularity) || [];
@@ -90,7 +93,7 @@ export function createBook() {
       const price = num(quote);
       const epoch = num(epochSec);
       if (!(price > 0) || epoch == null) return;
-      for (const granularity of [300, 3600, 14400]) {
+      for (const granularity of tickGranularities) {
         const bucket = bucketEpoch(epoch, granularity);
         const existing = list(granularity).find((row) => row.epoch === bucket);
         if (existing?.source === 'server') continue;

@@ -1,5 +1,7 @@
 // Entry, exit, and daily-cap decisions from Crash 600 V2.00 Web.mq5.
-// Defaults are the EA inputs. Timeframes are fixed at M5 / H1 / H4.
+// Defaults are the EA inputs. The scalp bot uses M5 / H1 / H4.
+// Pass `entry` and `trends` to run the same rules on other candles
+// (the long trader uses H1 for entry and H4 plus D1 for trend).
 
 import { ema, spikeAwareAtr, stochasticK, wilderAtr } from './indicators.mjs';
 
@@ -34,6 +36,12 @@ export const DEFAULTS = Object.freeze({
   dailyGrossLossLimit: 15,
   maxTradesPerDay: 10,
   tzOffsetMinutes: 120,
+});
+
+// Same rules as DEFAULTS, with the 45-minute hold removed.
+export const LONG_DEFAULTS = Object.freeze({
+  ...DEFAULTS,
+  maxHoldMinutes: 0,
 });
 
 export function dayId(now, offsetMinutes = DEFAULTS.tzOffsetMinutes) {
@@ -168,6 +176,8 @@ export function entryDecision({
   h1,
   h4,
   m5,
+  entry,
+  trends,
   hasPosition,
   tradingEnabled,
   dayStopped,
@@ -179,17 +189,20 @@ export function entryDecision({
   if (cfg.maxTradesPerDay > 0 && tradesToday >= cfg.maxTradesPerDay) return { enter: false, reason: 'trade cap' };
   if (hasPosition) return { enter: false, reason: 'position open' };
   if (kind !== 'crash' && kind !== 'boom') return { enter: false, reason: 'symbol' };
-  const t1 = trendOn(h1, cfg);
-  const t2 = trendOn(h4, cfg);
-  if (t1 === 0 || t1 !== t2) return { enter: false, reason: 'trend' };
-  if (!strongTrend(h1, t1, cfg) || !strongTrend(h4, t1, cfg)) return { enter: false, reason: 'strong trend' };
+  const entryBars = entry || m5;
+  const trendSets = Array.isArray(trends) ? trends : [h1, h4];
+  if (!trendSets.length) return { enter: false, reason: 'trend' };
+  const dirs = trendSets.map((candles) => trendOn(candles, cfg));
+  if (dirs.some((dir) => dir === 0) || dirs.some((dir) => dir !== dirs[0])) return { enter: false, reason: 'trend' };
+  const t1 = dirs[0];
+  if (trendSets.some((candles) => !strongTrend(candles, t1, cfg))) return { enter: false, reason: 'strong trend' };
   const side = kind === 'crash' ? 'sell' : 'buy';
   const dir = side === 'sell' ? -1 : 1;
   if (kind === 'crash' && t1 >= 0) return { enter: false, reason: 'crash sell only' };
   if (kind === 'boom' && t1 <= 0) return { enter: false, reason: 'boom buy only' };
-  if (!stochEntry(m5, dir, cfg)) return { enter: false, reason: 'stoch' };
-  if (!entryAlignment(m5, dir, cfg)) return { enter: false, reason: 'alignment' };
-  if (cfg.requireEntryCross && !entryCross(m5, dir, cfg)) return { enter: false, reason: 'entry cross' };
+  if (!stochEntry(entryBars, dir, cfg)) return { enter: false, reason: 'stoch' };
+  if (!entryAlignment(entryBars, dir, cfg)) return { enter: false, reason: 'alignment' };
+  if (cfg.requireEntryCross && !entryCross(entryBars, dir, cfg)) return { enter: false, reason: 'entry cross' };
   const contractType = contractTypeFor(kind, side);
   if (!contractType) return { enter: false, reason: 'direction blocked' };
   return { enter: true, side, dir, contractType };

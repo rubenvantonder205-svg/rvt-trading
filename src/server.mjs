@@ -33,7 +33,9 @@ import {
   verifyPassword,
 } from './db.mjs';
 import { answerQuestion, chatConfigured, DISABLED_NOTICE } from './chat.mjs';
-import { startDerivBot } from './deriv/bot.mjs';
+import { startDerivBot, startDerivLongBot } from './deriv/bot.mjs';
+import { createClaims } from './deriv/claims.mjs';
+import { botStatsPayload } from './bot-stats.mjs';
 import { startKeepAlive } from './keep-alive.mjs';
 import { chartPayload, createCandleSource } from './chart.mjs';
 import { overviewPayload } from './overview.mjs';
@@ -520,7 +522,7 @@ async function dashboardPayload(bot) {
       server: null,
       currency: 'USD',
       ea: null,
-      source: bot.id === 'crash600-deriv' ? 'deriv' : null,
+      source: bot.id === 'crash600-deriv' || bot.id === 'crash600-deriv-long' ? 'deriv' : null,
       error: null,
       notice: null,
       idle: false,
@@ -874,6 +876,23 @@ async function handle(req, res) {
     return;
   }
 
+  if (method === 'GET' && pathname === '/api/bot-stats') {
+    if (!await requireUser(req, res)) return;
+    const bot = await requestedBot(url);
+    if (!bot) {
+      sendJson(res, 404, { error: 'That bot was not found.' });
+      return;
+    }
+    sendJson(res, 200, botStatsPayload({
+      bot,
+      heartbeat: await getHeartbeat(bot.id),
+      trades: await listTrades('all'),
+      now: Date.now(),
+      offlineMs: OFFLINE_MS,
+    }));
+    return;
+  }
+
   if (method === 'GET' && pathname === '/api/overview') {
     if (!await requireUser(req, res)) return;
     const bots = await listBots();
@@ -1206,11 +1225,14 @@ const isMain = process.argv[1] && import.meta.url === new URL(`file://${path.res
 if (isMain) {
   startServer().then(({ port, host }) => {
     console.log(`RVT Trading desk listening on ${host}:${port}`);
-    const deriv = startDerivBot();
+    const claims = createClaims();
+    const deriv = startDerivBot({ claims });
+    const longTrader = startDerivLongBot({ claims });
     setDerivBot(deriv);
     const keepAlive = startKeepAlive();
     const shutdown = () => {
       deriv.stop();
+      longTrader.stop();
       keepAlive.stop();
     };
     process.on('SIGTERM', shutdown);

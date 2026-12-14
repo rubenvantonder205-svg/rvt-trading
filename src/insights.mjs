@@ -144,7 +144,24 @@ const MT5_REASONS = {
 export function exitReasonInfo(rawReason, { botId = '', net = null } = {}) {
   const raw = String(rawReason || '').trim();
   const key = raw.toLowerCase();
-  const deriv = botId === 'crash600-deriv';
+  const deriv = botId === 'crash600-deriv' || botId === 'crash600-deriv-long';
+  const long = botId === 'crash600-deriv-long';
+  if (long && key === 'stoch exit') {
+    return {
+      key,
+      raw,
+      label: 'Stochastic exit: momentum turned on H1',
+      detail: 'The H1 stochastic %K on the last closed bar fell to 10 or below, so the bot closed the sell. This bot has no time limit on a trade.',
+    };
+  }
+  if (long && key === 'max hold') {
+    return {
+      key,
+      raw,
+      label: 'Closed by a time rule',
+      detail: 'v2deriv long trader does not close a trade because of how long it has been open.',
+    };
+  }
   if (!raw || key === 'not reported') {
     return { key: 'unknown', raw, label: 'Closed by the bot (rule not recorded)', detail: 'No exit reason was saved with this trade.' };
   }
@@ -208,8 +225,14 @@ const REJECT_TEXT = {
   'no stake': 'Deriv gave no minimum stake.',
 };
 
-export function rejectionText(reason) {
+export function rejectionText(reason, botId = '') {
   const key = String(reason || '').trim();
+  if (botId === 'crash600-deriv-long') {
+    if (key === 'trend') return 'H4 and D1 trends do not agree.';
+    if (key === 'strong trend') return 'The H4/D1 trend is not strong enough.';
+    if (key === 'stoch') return 'The H1 stochastic did not cross back below 90.';
+    if (key === 'alignment') return 'On H1, EMA 10 was not below EMA 14.';
+  }
   if (REJECT_TEXT[key]) return REJECT_TEXT[key];
   if (key.startsWith('stop:')) return 'The stop-loss could not be placed (' + key.slice(5).trim() + ').';
   return key ? 'Not traded: ' + key : 'Not traded.';

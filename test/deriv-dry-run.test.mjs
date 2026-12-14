@@ -316,7 +316,8 @@ test('dry run opens, manages, and closes a Crash 600 multiplier on the dashboard
     assert.equal(open.tradingEnabled, true);
     assert.equal(open.error, null);
     assert.equal(open.source, 'deriv');
-    assert.equal(open.bot.name, 'Crash 600 V2 (Deriv)');
+    assert.equal(open.bot.name, 'v2deriv scalper');
+    assert.equal(open.bot.id, 'crash600-deriv');
     assert.equal(open.bot.broker, 'Deriv');
     assert.equal(open.symbol, 'Crash 600 Index');
     assert.equal(open.magic, 26120302);
@@ -352,7 +353,7 @@ test('dry run opens, manages, and closes a Crash 600 multiplier on the dashboard
     assert.equal(trade.symbol, 'Crash 600 Index');
     assert.equal(trade.exitReason, 'stoch exit');
     assert.equal(trade.profit, 0.4);
-    assert.equal(trade.botName, 'Crash 600 V2 (Deriv)');
+    assert.equal(trade.botName, 'v2deriv scalper');
     const after = await request('/api/dashboard?bot=crash600-deriv');
     assert.equal(after.data.positions.length, 0);
     assert.equal(after.data.tradingEnabled, false);

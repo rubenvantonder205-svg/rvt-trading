@@ -20,7 +20,28 @@ function round2(value) {
 }
 
 export function isDerivBot(bot, body = {}) {
-  return bot.id === 'crash600-deriv' || body.source === 'deriv';
+  return bot.id === 'crash600-deriv' || bot.id === 'crash600-deriv-long' || body.source === 'deriv';
+}
+
+// Both Deriv bots report the same demo balance. Count it once.
+export function sharedDerivAccount(accounts) {
+  const deriv = (Array.isArray(accounts) ? accounts : []).filter((row) => row.kind === 'deriv');
+  if (deriv.length < 2) return null;
+  const ranked = deriv
+    .filter((row) => finite(row.balance) != null)
+    .sort((a, b) => (a.ageSeconds ?? 1e12) - (b.ageSeconds ?? 1e12));
+  const freshest = ranked[0] || null;
+  const balance = freshest ? freshest.balance : null;
+  const floating = round2(deriv.reduce((sum, row) => sum + (finite(row.floating) || 0), 0));
+  const currency = freshest?.currency || deriv.find((row) => row.currency)?.currency || 'USD';
+  return {
+    balance,
+    floating,
+    equity: balance == null ? null : round2(balance + floating),
+    currency,
+    botIds: deriv.map((row) => row.id),
+    note: 'v2deriv scalper and v2deriv long trader share one Deriv demo account. Each card shows that same balance. This total counts the balance once and adds each bot’s own open profit.',
+  };
 }
 
 // Margin as the bot's own heartbeat reports it. Deriv multiplier contracts
@@ -151,11 +172,19 @@ export async function overviewPayload({ bots, heartbeats, trades, source, now = 
       profit: finite(row.net) == null ? null : round2(finite(row.net)),
     }));
 
+  const sharedAccount = sharedDerivAccount(accounts);
+  if (sharedAccount) {
+    for (const row of accounts) {
+      if (sharedAccount.botIds.includes(row.id)) row.shared = true;
+    }
+  }
+
   return {
     timezone: 'Africa/Johannesburg',
     updatedAt: new Date(now).toISOString(),
     pipsTooltip: PIPS_TOOLTIP,
     accounts,
+    sharedAccount,
     stats: statsByBot(bots, Array.isArray(trades) ? trades : [], now),
     openTrades,
     recentClosed,

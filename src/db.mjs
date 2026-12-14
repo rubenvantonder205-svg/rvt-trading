@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createClient } from '@libsql/client';
-import { DERIV_BOT } from './deriv/constants.mjs';
+import { DERIV_BOT, DERIV_LONG_BOT } from './deriv/constants.mjs';
 
 let client;
 
@@ -84,7 +84,8 @@ CREATE TABLE IF NOT EXISTS trade_followups (
 const SEEDED_BOTS = [
   { id: 'crash600', name: 'Crash 600 V2.00', broker: 'Deriv', symbol: 'Crash 600 Index', magic: 26120301 },
   { id: 'smash', name: 'SMASH V3.00', broker: 'Space Markets', symbol: 'SMASH 500/800/1000', magic: 26121101 },
-  { id: DERIV_BOT.id, name: DERIV_BOT.name, broker: DERIV_BOT.broker, symbol: DERIV_BOT.symbol, magic: DERIV_BOT.magic },
+  { id: DERIV_BOT.id, name: DERIV_BOT.name, broker: DERIV_BOT.broker, symbol: DERIV_BOT.symbol, magic: DERIV_BOT.magic, lockName: true },
+  { id: DERIV_LONG_BOT.id, name: DERIV_LONG_BOT.name, broker: DERIV_LONG_BOT.broker, symbol: DERIV_LONG_BOT.symbol, magic: DERIV_LONG_BOT.magic, lockName: true },
 ];
 
 function localFileUrl(dataDir) {
@@ -177,6 +178,10 @@ async function seedBots() {
        VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
       [seed.id, seed.name, seed.broker, seed.symbol, seed.magic, key, enabled, new Date().toISOString()]
     );
+  }
+  for (const seed of SEEDED_BOTS) {
+    if (!seed.lockName) continue;
+    await run('UPDATE bots SET name = ? WHERE id = ? AND name != ?', [seed.name, seed.id, seed.name]);
   }
   const oldBeat = await one('SELECT received_at, body FROM heartbeat WHERE id = 1');
   if (oldBeat && await getBot('crash600') && !await getHeartbeat('crash600')) {

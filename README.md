@@ -20,7 +20,8 @@ Open **Bots** in the menu. Two bots are already there:
 
 - **Crash 600 V2.00** — the MetaTrader bot, Deriv Crash 600 Index, magic number 26120301. Its bot id is `crash600`.
 - **SMASH V3.00** — Space Markets, SMASH 500/800/1000, magic number 26121101. Its bot id is `smash`.
-- **Crash 600 V2 (Deriv)** — the same Crash 600 rules, running on this website through Deriv, with no MetaTrader. Its bot id is `crash600-deriv` and its magic number is 26120302. It stays quiet until the host is given a demo token.
+- **v2deriv scalper** — the same Crash 600 rules, running on this website through Deriv, with no MetaTrader. Its bot id is `crash600-deriv` and its magic number is 26120302. It stays quiet until the host is given a demo token. The display name used to be Crash 600 V2 (Deriv). The id and the magic number did not change, so older trades stay on this bot.
+- **v2deriv long trader** — the same rules on higher timeframes, also on Deriv, with no MetaTrader. Its bot id is `crash600-deriv-long` and its magic number is 26120303. It uses the same demo account as v2deriv scalper. Its trades, daily caps, and open-position check are its own.
 
 Tap a bot to view it. The dashboard, the on/off switch, the open trades, the history, and the chat then belong to that bot. You can also ask the chat about all of your bots.
 
@@ -55,7 +56,22 @@ The bot checks the website about every 12 seconds. On the dashboard, **Bot ON - 
 
 ## Crash 600 on Deriv, without MetaTrader
 
-**Crash 600 V2 (Deriv)** is a second bot. It uses the same rules as `ea/Crash 600 V2.00 Web.mq5` (v2.00) and sends the orders to Deriv itself, so it can run when the laptop and MetaTrader are off. It only sells Crash. It never buys Crash. Boom is not traded. If a Boom symbol were added later, the same guard would refuse a Boom sell.
+**v2deriv scalper** (`crash600-deriv`, magic 26120302) uses the same rules as `ea/Crash 600 V2.00 Web.mq5` (v2.00) and sends the orders to Deriv itself, so it can run when the laptop and MetaTrader are off. It only sells Crash. It never buys Crash. Boom is not traded. If a Boom symbol were added later, the same guard would refuse a Boom sell.
+
+**v2deriv long trader** (`crash600-deriv-long`, magic 26120303) is a second Deriv bot on the same demo account. It does not change the scalper. It starts when the scalper is enabled, with the same `DERIV_API_TOKEN` and `DERIV_APP_ID`. Leave `DERIV_LONG_BOT_ENABLED` unset for that. Set it to `false` to keep this bot idle. `DERIV_ALLOW_LIVE` stays false, and this bot never buys.
+
+The long trader uses the same safety: Crash sells only, the minimum stake, the daily caps (reset at South African midnight), the trading switch, and the day-stop. Those counters count only its own trades. A trade or a cap on the scalper does not block it, and the other way around.
+
+Timeframes, chosen so the v2.00 “two higher timeframes must agree” rule moves up with the entry:
+
+- **Entry, on H1.** Stochastic %K crosses back below 90, and EMA 10 is below EMA 14.
+- **Trend and strength, on H4 and on D1.** Both must be a downtrend, and both must pass the strong-trend check. v2.00 asks for that pair on the two timeframes above the entry (H1 and H4 when the entry is M5). The entry is now H1, so the pair above it is H4 and the daily candle. H4 on its own would drop the second confirmation.
+- **Stop, on H1.** The same ATR cap (1.5 × spike-aware ATR) and the same 10-bar swing, measured on H1 bars. The bot waits for 60 closed bars on H1, H4, and D1, the same count v2.00 waits for on M5, H1, and H4.
+- **No maximum hold.** A trade stays open until the stop, the spike rules, or the H1 stochastic exit (%K at or below 10 on a later closed H1 bar). There is no 45-minute exit on this bot.
+
+Both cards show the demo account balance. The overview counts that balance once and adds each bot’s own open profit for the shared equity. Do not add the two card balances together.
+
+The scalper is unchanged: entry on M5, trend on H1 and H4, stop on M5, and a 45-minute maximum hold.
 
 It does nothing until the host has all three of these:
 
@@ -195,6 +211,7 @@ The names of the settings, for whoever is filling in the host, are:
 - `DERIV_APP_ID` (your Deriv app id; required with the token; no public default)
 - `DERIV_BOT_ENABLED` (`false` until the token is set, then `true`)
 - `DERIV_ALLOW_LIVE` (leave `false`)
+- `DERIV_LONG_BOT_ENABLED` (optional; leave unset so v2deriv long trader follows `DERIV_BOT_ENABLED`)
 
 ## Live charts
 
