@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="v2deriv scalper improving">
+  <defs>
+    <linearGradient id="imp-gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f1dc8f"/>
+      <stop offset="0.48" stop-color="#d4af37"/>
+      <stop offset="1" stop-color="#8c6b12"/>
+    </linearGradient>
+  </defs>
+  <circle cx="64" cy="64" r="62" fill="#070605" stroke="url(#imp-gold)" stroke-width="3"/>
+  <circle cx="64" cy="64" r="54" fill="none" stroke="#d4af37" stroke-width="0.7" opacity="0.75"/>
+  <path d="M64 18 L104 64 L64 110 L24 64 Z" fill="#0c0b08" stroke="url(#imp-gold)" stroke-width="2"/>
+  <path d="M64 30 L92 64 L64 98 L36 64 Z" fill="none" stroke="#d4af37" stroke-width="0.6" opacity="0.7"/>
+  <path d="M48 48 V74" stroke="#f1dc8f" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M48 74 H76" stroke="#f1dc8f" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M68 66 L80 74 L68 82" fill="none" stroke="#f1dc8f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="64" y="58" text-anchor="middle" fill="#d4af37" font-family="Georgia, 'Times New Roman', serif" font-size="9" letter-spacing="2.2">NEXT</text>
+</svg>

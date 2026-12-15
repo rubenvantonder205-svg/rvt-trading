@@ -2,6 +2,7 @@
 // calculation. Pure functions over the trades table rows (bot_id, net,
 // exit_reason, open/close price and time). Nothing here talks to a broker.
 
+import { DERIV_IMPROVING_BOT, DERIV_LONG_BOT, isDerivBotId } from './deriv/constants.mjs';
 import { jhbDate } from './stats.mjs';
 import { pipsCaught } from './pips.mjs';
 
@@ -144,8 +145,9 @@ const MT5_REASONS = {
 export function exitReasonInfo(rawReason, { botId = '', net = null } = {}) {
   const raw = String(rawReason || '').trim();
   const key = raw.toLowerCase();
-  const deriv = botId === 'crash600-deriv' || botId === 'crash600-deriv-long';
-  const long = botId === 'crash600-deriv-long';
+  const deriv = isDerivBotId(botId);
+  const long = botId === DERIV_LONG_BOT.id;
+  const improving = botId === DERIV_IMPROVING_BOT.id;
   if (long && key === 'stoch exit') {
     return {
       key,
@@ -160,6 +162,14 @@ export function exitReasonInfo(rawReason, { botId = '', net = null } = {}) {
       raw,
       label: 'Closed by a time rule',
       detail: 'v2deriv long trader does not close a trade because of how long it has been open.',
+    };
+  }
+  if (improving && key === 'stoch exit') {
+    return {
+      key,
+      raw,
+      label: 'Stochastic exit: %K turned up from oversold',
+      detail: 'The M5 stochastic %K had been at 10 or below, and the next closed bar turned up, so the bot closed the sell. Touching 10 while price is still falling is not an exit on this bot. The 45-minute limit is unchanged.',
     };
   }
   if (!raw || key === 'not reported') {

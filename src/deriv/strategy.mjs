@@ -271,9 +271,19 @@ export function assessDay(daily, floatingProfit, cfg = DEFAULTS) {
   };
 }
 
-export function stochExit({ side, openedAtMs, barOpenMs, k, cfg = DEFAULTS }) {
+// Default: close when %K reaches the exit level. That is the scalper and the
+// long trader. `confirmed-turn` waits until %K has been through that level
+// and then turns back. A sell that is still falling (%K flat or lower) stays
+// open. The spike rules do not use this mode.
+export function stochExit({ side, openedAtMs, barOpenMs, k, kPrev, cfg = DEFAULTS }) {
   if (k == null || !Number.isFinite(k)) return false;
   if (openedAtMs >= barOpenMs) return false;
+  if (cfg.stochExitMode === 'confirmed-turn') {
+    if (kPrev == null || !Number.isFinite(kPrev)) return false;
+    if (side === 'sell') return kPrev <= cfg.sellExit && k > kPrev;
+    if (side === 'buy') return kPrev >= cfg.buyExit && k < kPrev;
+    return false;
+  }
   if (side === 'buy' && k >= cfg.buyExit) return true;
   if (side === 'sell' && k <= cfg.sellExit) return true;
   return false;
