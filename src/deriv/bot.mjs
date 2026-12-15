@@ -2,7 +2,8 @@
 // A dropped socket fetches a new one-time URL. The old URL is never reused.
 
 import { getBot, getBotState, insertTrade, saveBotState, saveHeartbeat } from '../db.mjs';
-import { DERIV_BOT, DERIV_LONG_BOT } from './constants.mjs';
+import { DERIV_BOT, DERIV_IMPROVING_BOT, DERIV_LONG_BOT } from './constants.mjs';
+import { IMPROVING_DEFAULTS, IMPROVING_PROFILE } from './improving.mjs';
 import { LONG_PROFILE, SCALP_PROFILE } from './profiles.mjs';
 import { createSession } from './session.mjs';
 import { accountOtpPath, assertTradingSocket, derivRestUrl, envFlag, redactSecrets, selectTradingAccount } from './safety.mjs';
@@ -27,6 +28,8 @@ export function startDerivBot(options = {}) {
   const claims = options.claims ?? null;
   const label = profile.logLabel || 'deriv bot';
   const enabled = options.enabled ?? envFlag('DERIV_BOT_ENABLED', false);
+  const idleNotice = options.idleNotice
+    ?? 'Set DERIV_API_TOKEN, DERIV_APP_ID, and DERIV_BOT_ENABLED=true to run this bot. It does nothing until then.';
   const token = options.token ?? process.env.DERIV_API_TOKEN ?? '';
   const appId = options.appId ?? process.env.DERIV_APP_ID ?? '';
   const allowLive = options.allowLive ?? envFlag('DERIV_ALLOW_LIVE', false);
@@ -297,9 +300,9 @@ export function startDerivBot(options = {}) {
     const saved = await getBotState(identity.id);
     if (saved) session.restore(saved);
     if (!enabled) {
-      await publish(idleBody(null, 'Set DERIV_API_TOKEN, DERIV_APP_ID, and DERIV_BOT_ENABLED=true to run this bot. It does nothing until then.'));
+      await publish(idleBody(null, idleNotice));
       heartbeatTimer = setInterval(() => {
-        publish(idleBody(null, 'Set DERIV_API_TOKEN, DERIV_APP_ID, and DERIV_BOT_ENABLED=true to run this bot. It does nothing until then.')).catch(() => {});
+        publish(idleBody(null, idleNotice)).catch(() => {});
       }, heartbeatMs);
       if (heartbeatTimer.unref) heartbeatTimer.unref();
       startResolve();
@@ -413,6 +416,34 @@ export function startDerivLongBot(options = {}) {
     bot: DERIV_LONG_BOT,
     cfg: LONG_DEFAULTS,
     profile: LONG_PROFILE,
+  });
+}
+
+function flagOn(env, name) {
+  const raw = env[name];
+  if (raw == null || String(raw).trim() === '') return false;
+  return /^(1|true|yes|on)$/i.test(String(raw).trim());
+}
+
+// Own flag, same follow rule as the long trader. Unset means "do what the
+// scalper does". A set value wins, including false. Live trading is never
+// turned on here: allowLive stays the shared DERIV_ALLOW_LIVE check.
+export function improvingBotEnabled(env = process.env) {
+  const raw = env.DERIV_IMPROVING_BOT_ENABLED;
+  if (raw == null || String(raw).trim() === '') return flagOn(env, 'DERIV_BOT_ENABLED');
+  return flagOn(env, 'DERIV_IMPROVING_BOT_ENABLED');
+}
+
+export function startDerivImprovingBot(options = {}) {
+  const enabled = options.enabled ?? improvingBotEnabled();
+  return startDerivBot({
+    ...options,
+    enabled,
+    bot: DERIV_IMPROVING_BOT,
+    cfg: options.cfg ?? IMPROVING_DEFAULTS,
+    profile: options.profile ?? IMPROVING_PROFILE,
+    idleNotice: options.idleNotice
+      ?? 'v2deriv scalper improving follows DERIV_BOT_ENABLED unless DERIV_IMPROVING_BOT_ENABLED is set. It does nothing until the demo token, the app id, and that switch are on.',
   });
 }
 

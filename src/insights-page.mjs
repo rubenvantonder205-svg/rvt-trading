@@ -1,6 +1,7 @@
 // Data for the Bot Insights page. Read-only: trades table, heartbeats and the
 // cached after-exit follow-ups.
 
+import { DERIV_BOT, DERIV_IMPROVING_BOT, DERIV_LONG_BOT, isDerivBotId } from './deriv/constants.mjs';
 import { breakdownByReason, exitReasonInfo, formatHold, rejectionText, statsFor } from './insights.mjs';
 import { pipsCaught } from './pips.mjs';
 import { formatJhb } from './stats.mjs';
@@ -8,8 +9,9 @@ import { formatJhb } from './stats.mjs';
 const LAST_TRADES = 10;
 const FOLLOWUP_BUDGET_MS = 8000;
 const FOLLOWUP_PARALLEL = 3;
-export const DERIV_BOT_ID = 'crash600-deriv';
-export const DERIV_LONG_BOT_ID = 'crash600-deriv-long';
+export const DERIV_BOT_ID = DERIV_BOT.id;
+export const DERIV_LONG_BOT_ID = DERIV_LONG_BOT.id;
+export const DERIV_IMPROVING_BOT_ID = DERIV_IMPROVING_BOT.id;
 
 function finite(value) {
   if (value == null || value === '') return null;
@@ -59,9 +61,9 @@ export async function insightsPayload({ bots, botId, trades, heartbeats, followu
     ? await limited(recent, (row) => followups.get(row), FOLLOWUP_PARALLEL, FOLLOWUP_BUDGET_MS)
     : recent.map(() => ({ status: 'no_feed', verdict: 'unknown', label: '—' }));
 
-  const derivFocus = botId === DERIV_LONG_BOT_ID ? DERIV_LONG_BOT_ID : DERIV_BOT_ID;
+  const derivFocus = isDerivBotId(botId) ? botId : DERIV_BOT_ID;
   const deriv = heartbeats.get(all ? DERIV_BOT_ID : derivFocus) || null;
-  const showDeriv = all || botId === DERIV_BOT_ID || botId === DERIV_LONG_BOT_ID;
+  const showDeriv = all || isDerivBotId(botId);
   const rejectionRows = showDeriv && Array.isArray(deriv?.body?.rejections) ? deriv.body.rejections : [];
 
   return {

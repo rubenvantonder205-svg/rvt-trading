@@ -256,6 +256,7 @@ export function createSession({
         openedAtMs: position.openedAt,
         barOpenMs: bucketOpenMs(),
         k: stoch.k1,
+        kPrev: stoch.k2,
         cfg,
       })) {
         requestClose('stoch exit');

@@ -33,7 +33,8 @@ import {
   verifyPassword,
 } from './db.mjs';
 import { answerQuestion, chatConfigured, DISABLED_NOTICE } from './chat.mjs';
-import { startDerivBot, startDerivLongBot } from './deriv/bot.mjs';
+import { startDerivBot, startDerivImprovingBot, startDerivLongBot } from './deriv/bot.mjs';
+import { isDerivBotId } from './deriv/constants.mjs';
 import { createClaims } from './deriv/claims.mjs';
 import { botStatsPayload } from './bot-stats.mjs';
 import { startKeepAlive } from './keep-alive.mjs';
@@ -42,6 +43,7 @@ import { overviewPayload } from './overview.mjs';
 import { pipsCaught } from './pips.mjs';
 import { createFollowupService } from './followup.mjs';
 import { insightsPayload } from './insights-page.mjs';
+import { compareScalpers } from './compare.mjs';
 import { buildReport, formatDuration, formatJhb, jhbDate } from './stats.mjs';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -522,7 +524,7 @@ async function dashboardPayload(bot) {
       server: null,
       currency: 'USD',
       ea: null,
-      source: bot.id === 'crash600-deriv' || bot.id === 'crash600-deriv-long' ? 'deriv' : null,
+      source: isDerivBotId(bot.id) ? 'deriv' : null,
       error: null,
       notice: null,
       idle: false,
@@ -873,6 +875,12 @@ async function handle(req, res) {
     }
     if (result.ok) sendJson(res, 200, { ok: true, message: result.message || null, closing: result.closing ?? null, contractId: result.contractId ?? null });
     else sendJson(res, result.status || 409, { ok: false, error: result.error });
+    return;
+  }
+
+  if (method === 'GET' && pathname === '/api/compare') {
+    if (!await requireUser(req, res)) return;
+    sendJson(res, 200, compareScalpers(await listTrades('all')));
     return;
   }
 
@@ -1228,11 +1236,13 @@ if (isMain) {
     const claims = createClaims();
     const deriv = startDerivBot({ claims });
     const longTrader = startDerivLongBot({ claims });
+    const improving = startDerivImprovingBot({ claims });
     setDerivBot(deriv);
     const keepAlive = startKeepAlive();
     const shutdown = () => {
       deriv.stop();
       longTrader.stop();
+      improving.stop();
       keepAlive.stop();
     };
     process.on('SIGTERM', shutdown);

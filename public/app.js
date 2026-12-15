@@ -8,6 +8,7 @@ const views = {
   charts: document.getElementById('view-charts'),
   history: document.getElementById('view-history'),
   insights: document.getElementById('view-insights'),
+  compare: document.getElementById('view-compare'),
   settings: document.getElementById('view-settings'),
 };
 
@@ -59,6 +60,7 @@ function el(tag, className, text) {
 const BOT_LOGOS = {
   'crash600-deriv': { src: '/brand/deriv-bot-badge.webp', alt: 'v2deriv scalper' },
   'crash600-deriv-long': { src: '/brand/long-trader-crest.svg', alt: 'v2deriv long trader' },
+  'crash600-deriv-improving': { src: '/brand/improving-crest.svg', alt: 'v2deriv scalper improving' },
 };
 
 function botLogo(id) {
@@ -143,7 +145,7 @@ function ago(sec) {
 }
 
 function isDerivId(id) {
-  return id === 'crash600-deriv' || id === 'crash600-deriv-long';
+  return id === 'crash600-deriv' || id === 'crash600-deriv-long' || id === 'crash600-deriv-improving';
 }
 
 function isDeriv(dash) {
@@ -1464,6 +1466,11 @@ function renderBotStats(data) {
   results.append(pipsCard);
   page.append(results);
   page.append(el('p', 'note', (s.trades || 0) + ' closed trade' + (s.trades === 1 ? '' : 's') + ' for this bot only.'));
+  if (data.bot.id === 'crash600-deriv' || data.bot.id === 'crash600-deriv-improving') {
+    const compareLink = el('a', 'ghost compare-link', 'Compare the two scalpers');
+    compareLink.href = '#/compare';
+    page.append(compareLink);
+  }
 
   page.append(el('h2', 'section-title', 'Open trades (' + (data.openTrades || []).length + ')'));
   if (!data.openTrades?.length) page.append(el('p', 'empty', 'No open trades for this bot.'));
@@ -1618,6 +1625,7 @@ function startPolling() {
       if (waiting || state.insightsTick % 3 === 0) loadInsights().catch(() => {});
     }
     if (!views.history.hidden) loadHistory().catch(() => {});
+    if (!views.compare.hidden) loadCompare().catch(() => {});
   }, 5000);
 }
 
@@ -1627,6 +1635,104 @@ function stopPolling() {
 }
 
 
+// ---------- Full screen charts ----------
+// On a phone the inline chart must not swallow a vertical swipe. Full screen
+// turns pan, zoom, and pinch back on. Desktop mouse behaviour stays as it was.
+const fsState = { open: null, finish: null };
+const coarseQuery = window.matchMedia('(hover: none) and (pointer: coarse)');
+
+function isCoarsePhone() {
+  return coarseQuery.matches;
+}
+
+function interactionOptions(full) {
+  const passScroll = isCoarsePhone() && !full;
+  if (passScroll) {
+    return {
+      handleScroll: { mouseWheel: false, pressedMouseMove: false, horzTouchDrag: false, vertTouchDrag: false },
+      handleScale: { axisPressedMouseMove: false, mouseWheel: false, pinch: false },
+      kineticScroll: { mouse: false, touch: false },
+    };
+  }
+  return {
+    handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
+    handleScale: { axisPressedMouseMove: { time: true, price: true }, mouseWheel: true, pinch: true },
+    kineticScroll: { mouse: false, touch: true },
+  };
+}
+
+function setTouchAction(node, value) {
+  if (!node) return;
+  node.style.touchAction = value;
+  node.querySelectorAll('canvas').forEach((canvas) => { canvas.style.touchAction = value; });
+}
+
+function fullScreenButton(label) {
+  const button = el('button', 'cx-full', '');
+  button.type = 'button';
+  button.title = 'Full screen';
+  button.setAttribute('aria-label', label);
+  button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  return button;
+}
+
+function closeFullscreen() {
+  if (fsState.finish) fsState.finish(true);
+}
+
+function openChartStage({ title, nodes, onOpen, onClose }) {
+  closeFullscreen();
+  const stage = el('div', 'chart-stage');
+  stage.setAttribute('role', 'dialog');
+  stage.setAttribute('aria-modal', 'true');
+  stage.setAttribute('aria-label', title);
+  const bar = el('div', 'chart-stage-bar');
+  bar.append(el('strong', '', title));
+  const closeBtn = el('button', 'chart-stage-x', '×');
+  closeBtn.type = 'button';
+  closeBtn.setAttribute('aria-label', 'Close full screen');
+  bar.append(closeBtn);
+  const body = el('div', 'chart-stage-body');
+  const homes = nodes.filter(Boolean).map((node) => ({ node, parent: node.parentNode, next: node.nextSibling }));
+  for (const home of homes) body.append(home.node);
+  stage.append(bar, body);
+  document.body.append(stage);
+  document.body.classList.add('chart-open');
+  history.pushState({ rvtFs: 1 }, '');
+  const api = { pushed: true };
+  const finish = (fromPop) => {
+    if (fsState.open !== api) return;
+    fsState.open = null;
+    fsState.finish = null;
+    for (const home of homes) {
+      if (home.next && home.next.parentNode === home.parent) home.parent.insertBefore(home.node, home.next);
+      else if (home.parent) home.parent.append(home.node);
+    }
+    stage.remove();
+    document.body.classList.remove('chart-open');
+    if (onClose) onClose();
+    if (!fromPop && api.pushed) {
+      api.pushed = false;
+      history.back();
+    }
+  };
+  fsState.open = api;
+  fsState.finish = finish;
+  closeBtn.addEventListener('click', () => finish(false));
+  if (onOpen) onOpen();
+  closeBtn.focus();
+}
+
+window.addEventListener('popstate', () => {
+  if (fsState.open) fsState.finish(true);
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && fsState.open) {
+    event.preventDefault();
+    fsState.finish(false);
+  }
+});
+
 // ---------- Live chart page ----------
 const CHART_REFRESH_MS = 4000;
 const chartState = { tf: localStorage.getItem('rvt-tf') || 'M5', showEma: true, showStoch: true, timer: null, ctx: null, busy: false };
@@ -1634,11 +1740,13 @@ const EMA_COLORS = { 10: '#ffb020', 14: '#5eb5ff', 50: '#c084fc' };
 const TZ_SHIFT = -new Date().getTimezoneOffset() * 60;
 
 function destroyChart() {
+  closeFullscreen();
   if (chartState.timer) clearInterval(chartState.timer);
   chartState.timer = null;
   const ctx = chartState.ctx;
   chartState.ctx = null;
   if (!ctx) return;
+  if (ctx.unbindCoarse) ctx.unbindCoarse();
   try { ctx.main.remove(); } catch { /* already gone */ }
   try { ctx.stoch.remove(); } catch { /* already gone */ }
 }
@@ -1717,12 +1825,16 @@ async function renderCharts() {
   head.append(title, ohlcEl);
 
   const mainBox = el('div', 'cx-box cx-main');
+  const mainFrame = el('div', 'cx-frame');
+  const fullBtn = fullScreenButton('Full screen price chart');
+  mainFrame.append(fullBtn, mainBox);
   const stochBox = el('div', 'cx-box cx-stoch');
   const stochLabel = el('div', 'cx-label', 'Stochastic %K (1,1,1) · lines at 10 and 90');
+  const gesture = el('p', 'note cx-gesture', 'Swipe to scroll this page. Open the chart full screen to pan and zoom.');
   const note = el('p', 'note cx-note', '');
   note.hidden = true;
   const foot = el('p', 'note cx-foot', '');
-  panel.append(botRow, tools, legend, head, mainBox, stochLabel, stochBox, note, foot);
+  panel.append(botRow, tools, legend, head, mainFrame, gesture, stochLabel, stochBox, note, foot);
   root.append(panel);
   const acct = buildAccountPanel(root);
 
@@ -1763,6 +1875,49 @@ async function renderCharts() {
 
   const ctx = { main, stoch, candle, emaSeries, kSeries, key: '', lastTime: 0, lines: [], tradeLines: [], tradeSig: '', lastBar: null, els: { legend, legendVals, symbolEl, priceEl, ohlcEl, note, foot, mainBox, stochBox, stochLabel, refreshBtn }, acct };
   chartState.ctx = ctx;
+  const applyInteraction = (full) => {
+    const opts = interactionOptions(full);
+    main.applyOptions(opts);
+    stoch.applyOptions(opts);
+    const scroll = isCoarsePhone() && !full;
+    mainBox.classList.toggle('cx-touch-scroll', scroll);
+    stochBox.classList.toggle('cx-touch-scroll', scroll);
+    const action = scroll ? 'pan-y' : (full ? 'none' : 'auto');
+    setTouchAction(mainBox, action);
+    setTouchAction(stochBox, action);
+  };
+  applyInteraction(false);
+  const onCoarse = () => {
+    if (chartState.ctx === ctx && !fsState.open) applyInteraction(false);
+  };
+  coarseQuery.addEventListener('change', onCoarse);
+  const fitStage = () => {
+    if (mainBox.clientWidth > 0 && mainBox.clientHeight > 0) main.resize(mainBox.clientWidth, mainBox.clientHeight);
+    if (stochBox.clientWidth > 0 && stochBox.clientHeight > 0) stoch.resize(stochBox.clientWidth, stochBox.clientHeight);
+  };
+  fullBtn.addEventListener('click', () => {
+    openChartStage({
+      title: 'Price chart',
+      nodes: [mainBox, stochLabel, stochBox],
+      onOpen: () => {
+        applyInteraction(true);
+        requestAnimationFrame(() => requestAnimationFrame(fitStage));
+      },
+      onClose: () => {
+        if (chartState.ctx !== ctx) return;
+        applyInteraction(false);
+        requestAnimationFrame(fitStage);
+      },
+    });
+  });
+  const onResize = () => {
+    if (chartState.ctx === ctx && fsState.open) fitStage();
+  };
+  window.addEventListener('resize', onResize);
+  ctx.unbindCoarse = () => {
+    coarseQuery.removeEventListener('change', onCoarse);
+    window.removeEventListener('resize', onResize);
+  };
   const ohlcText = (bar) => 'O ' + chartPrice(bar.open) + '  H ' + chartPrice(bar.high) + '  L ' + chartPrice(bar.low) + '  C ' + chartPrice(bar.close);
   main.subscribeCrosshairMove((param) => {
     const bar = param.seriesData && param.seriesData.get(candle);
@@ -2188,8 +2343,268 @@ function applyChart(ctx, data) {
   foot.textContent = bits.join(' · ');
 }
 
+function signed(value, digits = 2) {
+  if (value == null || !Number.isFinite(Number(value))) return '—';
+  const n = Number(value);
+  const body = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  if (n > 0) return '+' + body;
+  if (n < 0) return '-' + body;
+  return body;
+}
+
+function compareRow(label, value, cls) {
+  const line = el('div', '');
+  line.append(el('dt', '', label), el('dd', cls || '', value));
+  return line;
+}
+
+function compareCard(side) {
+  const card = el('article', 'compare-card');
+  card.append(el('h2', '', side.name));
+  if (!side.trades) {
+    card.append(el('p', 'compare-empty', side.id === 'crash600-deriv-improving'
+      ? 'No closed trades yet. Numbers appear here after this bot closes a trade.'
+      : 'No closed trades yet.'));
+  }
+  const list = el('dl', 'compare-metrics');
+  list.append(compareRow('Trades', side.trades ? String(side.trades) : '0'));
+  list.append(compareRow('Wins / losses', side.trades ? side.wins + ' / ' + side.losses : '—'));
+  list.append(compareRow('Win rate', percent(side.winRate)));
+  list.append(compareRow('Total P&L', money(side.net, 'USD', true), pnlClass(side.net)));
+  list.append(compareRow('Avg P&L', side.avgPnl == null ? '—' : money(side.avgPnl, 'USD', true), pnlClass(side.avgPnl)));
+  list.append(compareRow('Avg pips', side.avgPips == null ? '—' : signed(side.avgPips), pnlClass(side.avgPips)));
+  list.append(compareRow('Avg hold', side.avgHoldLabel || '—'));
+  const best = side.best ? signed(side.best.net) + ' · ' + (side.best.exit || '') : '—';
+  const worst = side.worst ? signed(side.worst.net) + ' · ' + (side.worst.exit || '') : '—';
+  list.append(compareRow('Best trade', best, side.best ? pnlClass(side.best.net) : ''));
+  list.append(compareRow('Worst trade', worst, side.worst ? pnlClass(side.worst.net) : ''));
+  card.append(list);
+  card.append(el('h3', 'section-title', 'Exits'));
+  const exits = el('dl', 'compare-metrics');
+  for (const bucket of side.breakdown || []) {
+    const text = bucket.count + (bucket.count ? ' · ' + money(bucket.net, 'USD', true) : '');
+    exits.append(compareRow(bucket.label, text, bucket.count ? pnlClass(bucket.net) : ''));
+  }
+  card.append(exits);
+  return card;
+}
+
+function compareSvg(data) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('class', 'compare-svg');
+  svg.setAttribute('viewBox', '0 0 640 260');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'Cumulative profit and loss for both scalpers');
+  const plot = document.createElementNS(NS, 'g');
+  svg.append(plot);
+  const bg = document.createElementNS(NS, 'rect');
+  bg.setAttribute('x', '0'); bg.setAttribute('y', '0'); bg.setAttribute('width', '640'); bg.setAttribute('height', '260');
+  bg.setAttribute('fill', '#000');
+  plot.append(bg);
+  const series = [
+    { curve: data.scalper.curve || [], dash: '' },
+    { curve: data.improving.curve || [], dash: '7 5' },
+  ];
+  const values = [0];
+  const times = [];
+  for (const row of series) {
+    for (const point of row.curve) {
+      const t = Date.parse(point.t);
+      if (Number.isFinite(t)) times.push(t);
+      if (Number.isFinite(Number(point.cum))) values.push(Number(point.cum));
+    }
+  }
+  if (!times.length) {
+    const msg = document.createElementNS(NS, 'text');
+    msg.setAttribute('x', '320'); msg.setAttribute('y', '130'); msg.setAttribute('text-anchor', 'middle');
+    msg.setAttribute('fill', '#d3cebd'); msg.setAttribute('font-size', '16');
+    msg.textContent = 'No closed trades to plot yet.';
+    plot.append(msg);
+    return svg;
+  }
+  const minT = Math.min(...times);
+  const maxT = Math.max(...times);
+  const minY = Math.min(...values);
+  const maxY = Math.max(...values);
+  const yPad = (maxY - minY) || 1;
+  const x0 = 48; const x1 = 624; const y0 = 16; const y1 = 228;
+  const xOf = (t) => x0 + ((maxT === minT ? 0.5 : (t - minT) / (maxT - minT)) * (x1 - x0));
+  const yOf = (v) => y0 + ((maxY - v) / (maxY - minY || yPad)) * (y1 - y0);
+  const axis = document.createElementNS(NS, 'line');
+  const zeroY = yOf(0);
+  axis.setAttribute('x1', String(x0)); axis.setAttribute('x2', String(x1));
+  axis.setAttribute('y1', String(zeroY)); axis.setAttribute('y2', String(zeroY));
+  axis.setAttribute('stroke', '#d4af37'); axis.setAttribute('stroke-opacity', '0.55');
+  plot.append(axis);
+  const zero = document.createElementNS(NS, 'text');
+  zero.setAttribute('x', '8'); zero.setAttribute('y', String(zeroY + 4));
+  zero.setAttribute('fill', '#d4af37'); zero.setAttribute('font-size', '12');
+  zero.textContent = '0';
+  plot.append(zero);
+  for (const row of series) {
+    const pts = row.curve.map((point) => ({ t: Date.parse(point.t), cum: Number(point.cum) })).filter((point) => Number.isFinite(point.t) && Number.isFinite(point.cum));
+    for (let i = 1; i < pts.length; i += 1) {
+      const line = document.createElementNS(NS, 'line');
+      line.setAttribute('x1', String(xOf(pts[i - 1].t)));
+      line.setAttribute('y1', String(yOf(pts[i - 1].cum)));
+      line.setAttribute('x2', String(xOf(pts[i].t)));
+      line.setAttribute('y2', String(yOf(pts[i].cum)));
+      const up = pts[i].cum >= pts[i - 1].cum;
+      line.setAttribute('stroke', up ? '#3dff8a' : '#ff4d6a');
+      line.setAttribute('stroke-width', '2.5');
+      if (row.dash) line.setAttribute('stroke-dasharray', row.dash);
+      line.setAttribute('stroke-linecap', 'round');
+      plot.append(line);
+    }
+    if (pts.length === 1) {
+      const dot = document.createElementNS(NS, 'circle');
+      dot.setAttribute('cx', String(xOf(pts[0].t)));
+      dot.setAttribute('cy', String(yOf(pts[0].cum)));
+      dot.setAttribute('r', '4');
+      dot.setAttribute('fill', pts[0].cum >= 0 ? '#3dff8a' : '#ff4d6a');
+      plot.append(dot);
+    }
+  }
+  return svg;
+}
+
+function bindPlotGestures(svg) {
+  const base = { x: 0, y: 0, w: 640, h: 260 };
+  let view = { ...base };
+  const pointers = new Map();
+  let pan = null;
+  let pinch = null;
+  const apply = () => svg.setAttribute('viewBox', view.x + ' ' + view.y + ' ' + view.w + ' ' + view.h);
+  const zoomAt = (clientX, clientY, factor) => {
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const px = view.x + ((clientX - rect.left) / rect.width) * view.w;
+    const py = view.y + ((clientY - rect.top) / rect.height) * view.h;
+    const w = Math.min(base.w * 8, Math.max(base.w / 8, view.w * factor));
+    const h = w * (base.h / base.w);
+    view = { x: px - ((clientX - rect.left) / rect.width) * w, y: py - ((clientY - rect.top) / rect.height) * h, w, h };
+    apply();
+  };
+  const down = (event) => {
+    svg.setPointerCapture(event.pointerId);
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.size === 1) pan = { x: event.clientX, y: event.clientY, view: { ...view } };
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, w: view.w, view: { ...view } };
+      pan = null;
+    }
+  };
+  const move = (event) => {
+    if (!pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.size === 2 && pinch) {
+      const [a, b] = [...pointers.values()];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      const midX = (a.x + b.x) / 2;
+      const midY = (a.y + b.y) / 2;
+      const rect = svg.getBoundingClientRect();
+      const w = Math.min(base.w * 8, Math.max(base.w / 8, pinch.w * (pinch.dist / dist)));
+      const h = w * (base.h / base.w);
+      const px = pinch.view.x + ((midX - rect.left) / rect.width) * pinch.view.w;
+      const py = pinch.view.y + ((midY - rect.top) / rect.height) * pinch.view.h;
+      view = { w, h, x: px - ((midX - rect.left) / rect.width) * w, y: py - ((midY - rect.top) / rect.height) * h };
+      apply();
+      event.preventDefault();
+      return;
+    }
+    if (pan) {
+      const rect = svg.getBoundingClientRect();
+      view = {
+        ...pan.view,
+        x: pan.view.x - ((event.clientX - pan.x) / rect.width) * pan.view.w,
+        y: pan.view.y - ((event.clientY - pan.y) / rect.height) * pan.view.h,
+      };
+      apply();
+      event.preventDefault();
+    }
+  };
+  const up = (event) => {
+    pointers.delete(event.pointerId);
+    if (pointers.size < 2) pinch = null;
+    if (pointers.size === 0) pan = null;
+  };
+  const wheel = (event) => {
+    event.preventDefault();
+    zoomAt(event.clientX, event.clientY, event.deltaY > 0 ? 1.12 : 0.88);
+  };
+  const dbl = () => { view = { ...base }; apply(); };
+  svg.addEventListener('pointerdown', down);
+  svg.addEventListener('pointermove', move);
+  svg.addEventListener('pointerup', up);
+  svg.addEventListener('pointercancel', up);
+  svg.addEventListener('wheel', wheel, { passive: false });
+  svg.addEventListener('dblclick', dbl);
+  svg.style.touchAction = 'none';
+  return () => {
+    svg.removeEventListener('pointerdown', down);
+    svg.removeEventListener('pointermove', move);
+    svg.removeEventListener('pointerup', up);
+    svg.removeEventListener('pointercancel', up);
+    svg.removeEventListener('wheel', wheel);
+    svg.removeEventListener('dblclick', dbl);
+    svg.style.touchAction = 'pan-y';
+    view = { ...base };
+    apply();
+  };
+}
+
+function renderCompare(data) {
+  const root = views.compare;
+  clear(root);
+  root.append(el('h1', '', 'Compare'));
+  root.append(el('p', 'note', 'v2deriv scalper against v2deriv scalper improving. Same Crash 600 sells. The improving bot waits for stochastic %K to turn up out of oversold before that exit. The stop, the spike rules, and the 45-minute limit stay the same.'));
+  if (data.improvingEmpty) {
+    const box = el('div', 'state-box');
+    box.append(el('p', '', 'v2deriv scalper improving has no closed trades yet.'));
+    box.append(el('p', 'note', 'The comparison fills in as it closes trades. The original scalper is unchanged.'));
+    root.append(box);
+  }
+  const grid = el('div', 'compare-grid');
+  grid.append(compareCard(data.scalper), compareCard(data.improving));
+  root.append(grid);
+  root.append(el('h2', 'section-title', 'Cumulative P&L'));
+  const frame = el('div', 'cx-frame');
+  const button = fullScreenButton('Full screen profit chart');
+  const svg = compareSvg(data);
+  frame.append(button, svg);
+  button.addEventListener('click', () => {
+    const detach = bindPlotGestures(svg);
+    openChartStage({
+      title: 'Cumulative P&L',
+      nodes: [svg],
+      onClose: detach,
+    });
+  });
+  root.append(frame);
+  const legend = el('div', 'compare-legend');
+  const solid = el('span', '', 'v2deriv scalper');
+  solid.prepend(el('i', 'compare-swatch'));
+  const dashed = el('span', '', 'v2deriv scalper improving');
+  dashed.prepend(el('i', 'compare-swatch dash'));
+  legend.append(solid, dashed, el('span', '', 'Green is a gain. Red is a loss.'));
+  root.append(legend);
+  if (data.improvingEmpty) root.append(el('p', 'note', 'The dashed line appears after the improving bot closes a trade.'));
+}
+
+async function loadCompare() {
+  const next = await api('/api/compare');
+  const key = JSON.stringify(next);
+  if (key === state.compareKey && views.compare.querySelector('.compare-grid') && !fsState.open) return;
+  if (fsState.open && views.compare.querySelector('.compare-grid')) return;
+  state.compareKey = key;
+  renderCompare(next);
+}
+
 function route() {
   if (!state.user) return;
+  closeFullscreen();
   const hash = location.hash || '#/';
   if (!hash.startsWith('#/charts')) destroyChart();
   if (hash.startsWith('#/charts')) {
@@ -2218,6 +2633,11 @@ function route() {
     if (state.insights) renderInsights();
     loadInsights({ force: true }).catch(() => {});
     if (!state.overview) loadOverview().catch(() => {});
+    return;
+  }
+  if (hash.startsWith('#/compare')) {
+    showView('compare');
+    loadCompare().catch((error) => views.compare.append(el('p', 'form-error', error.message)));
     return;
   }
   if (hash.startsWith('#/settings')) {

@@ -22,6 +22,7 @@ Open **Bots** in the menu. Two bots are already there:
 - **SMASH V3.00** — Space Markets, SMASH 500/800/1000, magic number 26121101. Its bot id is `smash`.
 - **v2deriv scalper** — the same Crash 600 rules, running on this website through Deriv, with no MetaTrader. Its bot id is `crash600-deriv` and its magic number is 26120302. It stays quiet until the host is given a demo token. The display name used to be Crash 600 V2 (Deriv). The id and the magic number did not change, so older trades stay on this bot.
 - **v2deriv long trader** — the same rules on higher timeframes, also on Deriv, with no MetaTrader. Its bot id is `crash600-deriv-long` and its magic number is 26120303. It uses the same demo account as v2deriv scalper. Its trades, daily caps, and open-position check are its own.
+- **v2deriv scalper improving** — a copy of the scalper where the next exit idea is tried first. Its bot id is `crash600-deriv-improving` and its magic number is 26120304. It does not change the scalper or the long trader. Its stochastic exit waits until %K turns up out of oversold. The stop, the spike rules, and the 45-minute limit stay the same.
 
 Tap a bot to view it. The dashboard, the on/off switch, the open trades, the history, and the chat then belong to that bot. You can also ask the chat about all of your bots.
 
@@ -69,11 +70,17 @@ Timeframes, chosen so the v2.00 “two higher timeframes must agree” rule move
 - **Stop, on H1.** The same ATR cap (1.5 × spike-aware ATR) and the same 10-bar swing, measured on H1 bars. The bot waits for 60 closed bars on H1, H4, and D1, the same count v2.00 waits for on M5, H1, and H4.
 - **No maximum hold.** A trade stays open until the stop, the spike rules, or the H1 stochastic exit (%K at or below 10 on a later closed H1 bar). There is no 45-minute exit on this bot.
 
-Both cards show the demo account balance. The overview counts that balance once and adds each bot’s own open profit for the shared equity. Do not add the two card balances together.
+All three cards show the demo account balance. The overview counts that balance once and adds each bot’s own open profit for the shared equity. Do not add the card balances together.
 
 The scalper is unchanged: entry on M5, trend on H1 and H4, stop on M5, and a 45-minute maximum hold.
 
-It does nothing until the host has all three of these:
+**v2deriv scalper improving** (`crash600-deriv-improving`, magic 26120304) is a third Deriv bot on the same demo account. It is the testbed. It starts when the scalper is enabled, with the same `DERIV_API_TOKEN` and `DERIV_APP_ID`. Leave `DERIV_IMPROVING_BOT_ENABLED` unset for that. Set it to `false` to keep this bot idle. `DERIV_ALLOW_LIVE` stays false, and this bot never buys. Its settings live in `src/deriv/improving.mjs`, so the next change goes there and not into the scalper.
+
+It uses the scalper’s entry (M5), trend (H1 and H4), stop, spike rules, daily caps, and 45-minute maximum hold. The one difference is the stochastic exit: a sell closes when %K has been at or below 10 and the next closed M5 bar turns up. Touching 10 while price is still falling is not an exit. Its trades, daily caps, and open-position check are its own.
+
+**Compare** (`#/compare`) puts the two scalpers side by side: trades, wins and losses, win rate, total and average P&L, average pips, average hold, exit reasons, best and worst trade, and a cumulative P&L chart. Until the improving bot has closed a trade, that side says so.
+
+The Deriv bots do nothing until the host has all three of these:
 
 - `DERIV_API_TOKEN` — a personal access token from a **demo** account
 - `DERIV_APP_ID` — the app id of your own Deriv app. A personal access token is rejected without it. There is no public app id, so this bot does not invent one.
@@ -212,7 +219,8 @@ The names of the settings, for whoever is filling in the host, are:
 - `DERIV_BOT_ENABLED` (`false` until the token is set, then `true`)
 - `DERIV_ALLOW_LIVE` (leave `false`)
 - `DERIV_LONG_BOT_ENABLED` (optional; leave unset so v2deriv long trader follows `DERIV_BOT_ENABLED`)
+- `DERIV_IMPROVING_BOT_ENABLED` (optional; leave unset so v2deriv scalper improving follows `DERIV_BOT_ENABLED`)
 
 ## Live charts
 
-Open **Charts** (`#/charts`) after signing in. It shows a candlestick chart for each bot's symbol (M1, M5, M15, H1), refreshed every 4 seconds. Candles come from Deriv's public price socket through `GET /api/chart?bot=<id>&tf=M5`, which needs your login and caches for 3 seconds. No token is used. The chart overlays EMA 10/14/50 and the raw-bar stochastic (10/90 lines), entry arrows and exit results from the trades table, and the open position's entry and stop-loss lines. Bots whose symbol has no free Deriv feed (such as SMASH) show a short note instead. The chart library is lightweight-charts 4.2.3 (Apache 2.0), served from `public/vendor/`.
+Open **Charts** (`#/charts`) after signing in. It shows a candlestick chart for each bot's symbol (M1, M5, M15, H1), refreshed every 4 seconds. A gold full-screen button opens the price chart, and the same kind of button opens the Compare P&L chart. On a phone, swiping over an inline chart scrolls the page. Full screen is where pan, zoom, and pinch work, in portrait or landscape. Close it with the X, the Escape key, or the browser back button. Desktop charts keep mouse pan and zoom as well as the button. Candles come from Deriv's public price socket through `GET /api/chart?bot=<id>&tf=M5`, which needs your login and caches for 3 seconds. No token is used. The chart overlays EMA 10/14/50 and the raw-bar stochastic (10/90 lines), entry arrows and exit results from the trades table, and the open position's entry and stop-loss lines. Bots whose symbol has no free Deriv feed (such as SMASH) show a short note instead. The chart library is lightweight-charts 4.2.3 (Apache 2.0), served from `public/vendor/`.

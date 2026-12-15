@@ -3,6 +3,7 @@
 // trades table. Nothing here places or changes a trade.
 
 import { buildAccount, chartSymbol } from './chart.mjs';
+import { isDerivBotId } from './deriv/constants.mjs';
 import { PIPS_TOOLTIP, pipsCaught } from './pips.mjs';
 import { formatJhb } from './stats.mjs';
 import { statsByBot } from './insights.mjs';
@@ -20,7 +21,7 @@ function round2(value) {
 }
 
 export function isDerivBot(bot, body = {}) {
-  return bot.id === 'crash600-deriv' || bot.id === 'crash600-deriv-long' || body.source === 'deriv';
+  return isDerivBotId(bot?.id) || body.source === 'deriv';
 }
 
 // Both Deriv bots report the same demo balance. Count it once.
@@ -40,7 +41,7 @@ export function sharedDerivAccount(accounts) {
     equity: balance == null ? null : round2(balance + floating),
     currency,
     botIds: deriv.map((row) => row.id),
-    note: 'v2deriv scalper and v2deriv long trader share one Deriv demo account. Each card shows that same balance. This total counts the balance once and adds each bot’s own open profit.',
+    note: 'v2deriv scalper, v2deriv long trader, and v2deriv scalper improving share one Deriv demo account. Each card shows that same balance. This total counts the balance once and adds each bot’s own open profit.',
   };
 }
 

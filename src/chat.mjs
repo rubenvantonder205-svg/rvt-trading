@@ -1,4 +1,5 @@
 import { getBot, getHeartbeat, listBots, listTrades } from './db.mjs';
+import { isDerivBotId } from './deriv/constants.mjs';
 import { buildReport, formatDuration, formatJhb, jhbDate } from './stats.mjs';
 
 export const DISABLED_NOTICE =
@@ -95,7 +96,7 @@ export async function buildSnapshot(selectedId) {
       symbol: bot.symbol,
       magic: bot.magic,
       online: botOnline,
-      phrase: phraseFor(botOnline, bot.tradingEnabled, beatBody.error, beatBody.source || (bot.id === 'crash600-deriv' ? 'deriv' : null)),
+      phrase: phraseFor(botOnline, bot.tradingEnabled, beatBody.error, beatBody.source || (isDerivBotId(bot.id) ? 'deriv' : null)),
       trading_enabled: bot.tradingEnabled,
       all_time: botReport.totals,
       today: botReport.today,

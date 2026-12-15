@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createClient } from '@libsql/client';
-import { DERIV_BOT, DERIV_LONG_BOT } from './deriv/constants.mjs';
+import { DERIV_BOT, DERIV_IMPROVING_BOT, DERIV_LONG_BOT } from './deriv/constants.mjs';
 
 let client;
 
@@ -86,6 +86,7 @@ const SEEDED_BOTS = [
   { id: 'smash', name: 'SMASH V3.00', broker: 'Space Markets', symbol: 'SMASH 500/800/1000', magic: 26121101 },
   { id: DERIV_BOT.id, name: DERIV_BOT.name, broker: DERIV_BOT.broker, symbol: DERIV_BOT.symbol, magic: DERIV_BOT.magic, lockName: true },
   { id: DERIV_LONG_BOT.id, name: DERIV_LONG_BOT.name, broker: DERIV_LONG_BOT.broker, symbol: DERIV_LONG_BOT.symbol, magic: DERIV_LONG_BOT.magic, lockName: true },
+  { id: DERIV_IMPROVING_BOT.id, name: DERIV_IMPROVING_BOT.name, broker: DERIV_IMPROVING_BOT.broker, symbol: DERIV_IMPROVING_BOT.symbol, magic: DERIV_IMPROVING_BOT.magic, lockName: true },
 ];
 
 function localFileUrl(dataDir) {
